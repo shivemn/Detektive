@@ -7,7 +7,8 @@
 Scores the engine per laundering attempt listed in the patterns file:
 
 - CYCLE: caught if the attempt's last payment (in time order) closes at
-  least one cycle;
+  least one cycle; and, separately, if it closes a ring in any time order
+  (`shortest_loop`, when the features file has it);
 - SCATTER-GATHER: the width the engine reports at the attempt's last
   payment, against the attempt's own width (accounts between its source and
   target);
@@ -81,17 +82,24 @@ def report(transactions_csv: Path, patterns: Path, features_csv: Path) -> dict[s
 
     out = {}
 
+    has_loops = "shortest_loop" in features.columns
     rows = []
     for a in (a for a in attempts if a.kind == "CYCLE"):
         last = max(a.tx_ids, key=order)
-        rows.append({"band": length_band(len(a.tx_ids)), "caught": by_tx[last]["cycles"] > 0})
+        rows.append({
+            "band": length_band(len(a.tx_ids)),
+            "caught": by_tx[last]["cycles"] > 0,
+            "caught_any_order": has_loops and by_tx[last]["shortest_loop"] > 0,
+        })
     cycles = pl.DataFrame(rows)
     out["cycles"] = (
         cycles.group_by("band")
-        .agg(pl.len().alias("attempts"), pl.col("caught").sum().alias("caught"))
+        .agg(pl.len().alias("attempts"), pl.col("caught").sum().alias("caught"),
+             pl.col("caught_any_order").sum().alias("caught_any_order"))
         .sort("band")
     )
-    print(f"CYCLE attempts caught as they close: {cycles['caught'].sum()} of {cycles.height}")
+    print(f"CYCLE attempts caught as they close: {cycles['caught'].sum()} of {cycles.height}"
+          + (f"; in any time order: {cycles['caught_any_order'].sum()}" if has_loops else ""))
     print(out["cycles"])
 
     rows = []
@@ -134,6 +142,13 @@ def report(transactions_csv: Path, patterns: Path, features_csv: Path) -> dict[s
         ("  3+, ring not closed before in the window", (pl.col("shortest_cycle") >= 3) & (pl.col("ring_repeats") == 0)),
         ("  3+, ring closed 3+ times before", (pl.col("shortest_cycle") >= 3) & (pl.col("ring_repeats") >= 3)),
         ("payments by or to an account in a cycle", (pl.col("src_cycles") > 0) | (pl.col("dst_cycles") > 0)),
+        *([
+            ("payments closing a ring in any time order", pl.col("shortest_loop") > 0),
+            ("  shortest ring 3+", pl.col("shortest_loop") >= 3),
+            ("  3+, and no cycle in time order", (pl.col("shortest_loop") >= 3) & (pl.col("cycles") == 0)),
+            ("  3+, one shortest ring", (pl.col("shortest_loop") >= 3) & (pl.col("loop_paths") == 1)),
+            ("  3+, several shortest rings", (pl.col("shortest_loop") >= 3) & (pl.col("loop_paths") > 1)),
+        ] if has_loops else []),
         ("scatter-gather width 2+", pl.col("scatter_gather") >= 2),
         ("scatter-gather width 3+", pl.col("scatter_gather") >= 3),
         ("scatter-gather width 5+", pl.col("scatter_gather") >= 5),
