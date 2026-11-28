@@ -15,10 +15,11 @@ from Rust through ONNX.
 > in time order, a consumer service reading that stream from Redpanda,
 > Prometheus metrics with a Grafana dashboard, and the graph engine's features
 > (a time-windowed payment graph with per-partition watermarks; degree and fan
-> features, temporal cycles and their shape, scatter-gather and gather-scatter
-> for every payment). On top of those sit a boosted-tree model trained on the
-> features and exported to ONNX, and a Rust scorer that runs it on every
-> payment in the stream and publishes alerts. Each alert says why it fired.
+> features, temporal cycles and their shape, rings in any time order,
+> scatter-gather and gather-scatter for every payment). On top of those sit a
+> boosted-tree model trained on the features and exported to ONNX, and a Rust
+> scorer that runs it on every payment in the stream and publishes alerts.
+> Each alert says why it fired.
 
 ## Data
 
@@ -104,6 +105,13 @@ payments long. It caught 49 of the 54 laundering cycles listed with HI-Small,
 every one whose payments are in time order, as each closed. Payments that
 close a ring of three or more are laundering 61.5% of the time, against a
 base rate of 0.10%.
+
+A second search drops the time order and finds the shortest ring a payment
+closes whatever order its payments came in. It catches all 54 listed cycles.
+The 344 extra rings it finds are only 3.2% laundering, though, and the model
+gains nothing measurable from them. On HI-Small, what makes a ring suspicious
+is that money could have travelled it. Details and costs:
+[docs/graph-engine.md](docs/graph-engine.md#rings-in-any-time-order-week-12).
 
 And it measures the widest scatter-gather each payment is part of (one
 account paying several that each pay the same final account), from a

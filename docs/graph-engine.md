@@ -405,6 +405,91 @@ cargo run --release -p detektive-graph -- data/raw/HI-Small_Trans.csv --batch 40
 cargo bench -p detektive-graph
 ```
 
+## Rings in any time order (week 12)
+
+The cycle search above follows money: each payment of a ring must come after
+the one before it, so the money could actually have gone round. Five of the
+54 CYCLE attempts in HI-Small's patterns file are not like that. Their
+payments were made in another order, so that search never finds them.
+
+`loops.rs` drops the time order. When a payment from A to B arrives, it looks
+for the shortest route of payments already in the window from B back to A, in
+any order. It reports two new features:
+
+- `shortest_loop`: payments in that ring, the new one included (0 if none);
+- `loop_paths`: how many distinct rings of that length there are. Two rings
+  are distinct if their accounts differ; repeated payments between the same
+  two accounts count once.
+
+The search is breadth-first from both ends at once: forward over payments B
+made, and backward over payments A received. Each step grows whichever side
+has fewer accounts at its edge. Counting the routes is exact because of a
+simple fact. The first time the two sides touch, every account where they
+touch sits at the same distance from each end, so multiplying the route counts
+there and adding them up counts each shortest ring once. Like the cycle
+search, it stops after a budget of payments read (`--loop-budget`, 100,000 by
+default; 0 effectively turns it off). It sees the window as of the payment's
+own arrival, so batches can run it on several threads and still get what
+one-by-one adding would.
+
+**What it finds on HI-Small** (`python -m detektive_ml.pattern_report`):
+
+| | In time order (`cycles`) | In any order (`shortest_loop`) |
+| --- | --- | --- |
+| CYCLE attempts caught as they close | 49 of 54 | **54 of 54** |
+| Payments closing a ring | 3,357 | 3,701 |
+| … of 3 or more payments | 91, 61.5% of them laundering | 435, 15.4% of them laundering |
+| Rings of 3+ found only out of time order | | 344, 3.2% of them laundering |
+| Searches stopped by the budget | 0 | 0 |
+
+It finds every listed ring, the five out-of-order ones included. But nearly
+all of the 344 extra rings it turns up are ordinary: 11 of their payments are
+laundering. That is still 31 times the base rate of 0.1%, but far below the
+61.5% of rings whose payments run in time order. On HI-Small, then, the time
+order is what makes a ring suspicious. A ring the money could actually have
+travelled means far more than accounts that merely pay each other in a loop.
+
+**What it does to the model.** LightGBM was retrained with the two new
+features, under the same protocol as everything in `models.md`:
+
+| | F1 | PR-AUC | F1 incl. tail |
+| --- | --- | --- | --- |
+| With the payment method, before | 42.79 ± 0.73 | 39.90 ± 0.53 | 58.61 ± 0.59 |
+| With the payment method, with loops | 43.04 ± 0.53 | 40.09 ± 0.36 | 58.79 ± 0.46 |
+| Without the payment method, before | 31.59 ± 0.62 | 28.66 ± 0.12 | 49.98 ± 0.50 |
+| Without the payment method, with loops | 31.27 ± 0.59 | 28.77 ± 0.50 | 49.90 ± 0.49 |
+
+The differences are inside the spread between seeds: the model gains nothing
+measurable. By total gain, `shortest_loop` ranks 28th of 32 features (23rd of
+31 without the method). The model already had what it needed from
+`dst_cycles` and the other ring features. The rings that matter for laundering
+are the ones in time order, and those were already found.
+
+**What it costs.** The engine runs at 137,000 payments a second over HI-Small
+(batches of 4,096 on the cloud VM's 2 cores), against 189,000 without it: 27%
+slower. The window still fits in memory as before; the search keeps only two
+small maps per thread.
+
+So the search earns its place for coverage, not for the score. Every listed
+ring is now found, and an analyst looking at an alert can see a ring even
+when its payments ran out of order. The exported model keeps the features,
+since they cost nothing to score. If throughput ever matters more than
+coverage, `--loop-budget 0` turns the search off.
+
+**How it is checked.**
+
+- `tests/cycles_reference.rs` recounts both features on every payment of 60
+  random streams with a plain one-ended search over every payment in the
+  window. Those streams hold 9,459 rings that exist only out of time order.
+- `nx_check` compares them with NetworkX's `all_shortest_paths` on the dense
+  sample. All 3,000 payments match on 16 features, with 1,444 out-of-order
+  rings among them.
+- `check_features.sh` confirms that batches on several threads give the same
+  output, byte for byte.
+- Unit tests in `loops.rs` cover a ring in the wrong order, routes through
+  repeated payments, the length limit, a back-and-forth pair, the budget, and
+  reading the window as of an earlier payment.
+
 ## How it is tested
 
 - **Against a brute-force reference** (`crates/graph/tests/reference.rs`):
@@ -470,11 +555,11 @@ works.
 
 ## Known gaps
 
-- **Rings out of time order are not found.** 5 of HI-Small's 54 laundering
-  cycles have payments out of order. A plain (non-temporal) cycle search
-  inside the window would find them, at a much higher cost since time no
-  longer prunes the search; the Graph Feature Preprocessor offers both kinds.
-  Possible later; for now the 49 of 54 stands.
+- **Rings out of time order are found, but only the shortest.** Since week
+  12, `shortest_loop` and `loop_paths` find all 54 of HI-Small's laundering
+  cycles, the 5 out of time order included. They report the shortest ring
+  and how many there are, not every ring, and they carry no ring shape
+  (repeats, formats, amounts) the way `cycles` does.
 - **A ring is flagged when it closes, not before.** Its earlier payments were
   already scored by then. `src_cycles` and `dst_cycles` flag the accounts'
   later payments; raising an alert on the earlier ones after the fact is a

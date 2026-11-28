@@ -36,11 +36,16 @@ The exported model has 774 trees and 47,214 nodes. Its threshold is 0.1611.
 On the test set it gets F1 42.93 (58.99 including the tail), so it is one of
 the three seeds from week 10.
 
-`crates/score` reads the ONNX file and walks the trees itself. The consumer
-loads the model at start-up and refuses it in three cases:
+`crates/score` reads the ONNX file and walks the trees itself. The model
+reads its features by name: `model.json` lists the features it was trained
+on, in its own order, and the scorer hands it exactly those. So a model
+trained before a feature was added still loads and scores the same. This
+week 11 model predates the loop features of week 12, for example. A model
+trained with some features left out loads the same way. The consumer loads
+the model at start-up and refuses it in three cases:
 
-- the model was trained on other features;
-- it was trained on the same features in another order;
+- it needs a feature this build does not compute;
+- `model.json` lists a feature twice;
 - `model.json` and `model.onnx` disagree on the number of trees.
 
 ### Two things the export got wrong
