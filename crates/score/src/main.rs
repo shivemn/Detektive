@@ -93,7 +93,7 @@ fn main() -> Result<()> {
         None => None,
     };
     let mut explain_timings: Vec<u32> = Vec::new();
-    let names: Vec<&str> = detektive_score::feature_names().collect();
+    let names: Vec<String> = model.feature_order().to_vec();
     let window_words = match args.window_hours {
         h if h % 24.0 == 0.0 => format!("{} days", h / 24.0),
         h => format!("{h} hours"),
@@ -165,12 +165,13 @@ fn main() -> Result<()> {
                     .explain(&row, &obs.features, WIDTH, &window_words)
                     .expect("checked above");
                 explain_timings.push(nanos(clock.elapsed()));
-                // every feature's share in feature order, then the top five in words
-                let mut phi = vec![0.0; WIDTH];
+                // every feature's share in the model's feature order, then
+                // the top five in words
+                let mut phi = vec![0.0; names.len()];
                 for r in &e.reasons {
                     phi[names
                         .iter()
-                        .position(|n| *n == r.feature)
+                        .position(|n| n == r.feature)
                         .expect("known feature")] = r.log_odds;
                 }
                 let line = serde_json::json!({

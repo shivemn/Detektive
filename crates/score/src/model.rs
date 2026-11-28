@@ -1,9 +1,13 @@
 //! A trained model as the stream runs it: the trees from `model.onnx` plus
 //! `model.json`, which says what the trees expect and where to alert.
 //!
-//! Loading is strict. If the model was trained on features in a different
-//! order, or on a feature this build does not compute, it is refused at
-//! start-up rather than scoring every payment wrongly.
+//! The model reads its features by name. `model.json` lists the features it
+//! was trained on, in its own order, and the scorer hands it exactly those.
+//! So a model trained before a feature was added still loads and scores the
+//! same, and so does one trained with some features left out. Loading is
+//! still strict where it matters: a model that needs a feature this build
+//! does not compute is refused at start-up rather than scoring every payment
+//! wrongly.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -19,7 +23,8 @@ use crate::reasons;
 use crate::row::{self, Codes, Row};
 use crate::shap::Shap;
 
-/// Row features, then graph features.
+/// Every feature this build computes: row features, then graph features.
+/// A model reads some or all of them.
 pub const WIDTH: usize = row::NAMES.len() + Features::NAMES.len();
 
 /// The parts of `model.json` the scorer uses.
@@ -39,6 +44,9 @@ pub struct Model {
     forest: Forest,
     codes: Codes,
     card: Card,
+    /// For each of the model's features, in its order, where that feature
+    /// sits among the ones this build computes.
+    positions: Vec<usize>,
     /// Present when the export wrote `cover.json` next to the model.
     shap: Option<Shap>,
 }
@@ -92,7 +100,8 @@ impl Model {
                 .with_context(|| format!("reading {}", path.display()))?;
             let cover: Cover = serde_json::from_str(&text)
                 .with_context(|| format!("reading {}", path.display()))?;
-            let shap = Shap::new(&trees.nodes, &trees.roots, &cover.cover, WIDTH, trees.base)
+            let width = model.positions.len();
+            let shap = Shap::new(&trees.nodes, &trees.roots, &cover.cover, width, trees.base)
                 .with_context(|| format!("matching {} to the trees", path.display()))?;
             model.shap = Some(shap);
         }
@@ -100,17 +109,28 @@ impl Model {
     }
 
     pub fn new(forest: Forest, card: Card) -> Result<Self> {
-        let expected: Vec<&str> = feature_names().collect();
+        let computed: Vec<&str> = feature_names().collect();
+        let positions = card
+            .features
+            .iter()
+            .map(|f| {
+                computed.iter().position(|c| c == f).ok_or_else(|| {
+                    anyhow!("the model needs feature {f:?}, which this build does not compute")
+                })
+            })
+            .collect::<Result<Vec<usize>>>()?;
+        let mut unique = positions.clone();
+        unique.sort_unstable();
+        unique.dedup();
         ensure!(
-            card.features == expected,
-            "the model expects features {:?}, this build computes {:?}",
-            card.features,
-            expected
+            unique.len() == positions.len(),
+            "model.json lists a feature twice"
         );
         ensure!(
-            forest.features() <= WIDTH,
-            "the trees read feature {}, but there are only {WIDTH}",
-            forest.features()
+            forest.features() <= positions.len(),
+            "the trees read feature {}, but the model has only {}",
+            forest.features(),
+            positions.len()
         );
         ensure!(
             (0.0..=1.0).contains(&card.threshold),
@@ -124,10 +144,14 @@ impl Model {
                 forest.trees()
             );
         }
+        // codes are needed only for the categorical features the model uses
+        let empty = HashMap::new();
         let table = |column: &str| -> Result<&HashMap<String, i64>> {
-            card.categories
-                .get(column)
-                .ok_or_else(|| anyhow!("model.json has no codes for {column}"))
+            match card.categories.get(column) {
+                Some(t) => Ok(t),
+                None if !card.features.iter().any(|f| f == column) => Ok(&empty),
+                None => Err(anyhow!("model.json has no codes for {column}")),
+            }
         };
         let code = |m: &HashMap<String, i64>, name: &str| m.get(name).map_or(-1.0, |&c| c as f32);
         let formats = table("payment_format")?;
@@ -142,6 +166,7 @@ impl Model {
             forest,
             codes,
             card,
+            positions,
             shap: None,
         })
     }
@@ -151,11 +176,16 @@ impl Model {
         self.shap.is_some()
     }
 
-    /// Each feature's share of the raw score, in feature order, or `None`
-    /// without `cover.json`.
+    /// The model's features, by name, in the order it reads them.
+    pub fn feature_order(&self) -> &[String] {
+        &self.card.features
+    }
+
+    /// Each feature's share of the raw score, in the model's feature order
+    /// (`feature_order`), or `None` without `cover.json`.
     pub fn contributions(&self, row: &Row, graph: &Features) -> Option<Vec<f64>> {
         let shap = self.shap.as_ref()?;
-        Some(shap.contributions(&self.features(row, graph)))
+        Some(shap.contributions(self.inputs(&self.features(row, graph))))
     }
 
     /// Log-odds before anything about a payment is known, or `None` without
@@ -174,7 +204,7 @@ impl Model {
         window: &str,
     ) -> Option<Explanation> {
         let shap = self.shap.as_ref()?;
-        let phi = shap.contributions(&self.features(row, graph));
+        let phi = shap.contributions(self.inputs(&self.features(row, graph)));
         let expected = shap.expected();
         let log_odds = expected + phi.iter().sum::<f64>();
         let names: Vec<&'static str> = feature_names().collect();
@@ -183,10 +213,13 @@ impl Model {
         let reasons = order
             .into_iter()
             .take(n)
-            .map(|i| Reason {
-                feature: names[i],
-                text: reasons::describe(i, row, graph, window),
-                log_odds: phi[i],
+            .map(|i| {
+                let at = self.positions[i];
+                Reason {
+                    feature: names[at],
+                    text: reasons::describe(at, row, graph, window),
+                    log_odds: phi[i],
+                }
             })
             .collect();
         Some(Explanation {
@@ -196,19 +229,29 @@ impl Model {
         })
     }
 
-    /// The feature vector the trees see for this payment.
+    /// The feature vector the trees see for this payment: the model's
+    /// features in its own order, in the first `feature_order().len()`
+    /// places.
     pub fn features(&self, row: &Row, graph: &Features) -> [f32; WIDTH] {
-        let mut x = [0f32; WIDTH];
-        row::features(row, &self.codes, &mut x);
-        for (slot, v) in x[row::NAMES.len()..].iter_mut().zip(graph.values()) {
+        let mut all = [0f32; WIDTH];
+        row::features(row, &self.codes, &mut all);
+        for (slot, v) in all[row::NAMES.len()..].iter_mut().zip(graph.values()) {
             *slot = v as f32;
+        }
+        let mut x = [0f32; WIDTH];
+        for (slot, &at) in x.iter_mut().zip(&self.positions) {
+            *slot = all[at];
         }
         x
     }
 
+    fn inputs<'a>(&self, x: &'a [f32; WIDTH]) -> &'a [f32] {
+        &x[..self.positions.len()]
+    }
+
     /// Probability that the payment is laundering, as the model sees it.
     pub fn score(&self, row: &Row, graph: &Features) -> f64 {
-        self.forest.score(&self.features(row, graph))
+        self.forest.score(self.inputs(&self.features(row, graph)))
     }
 
     /// The alert threshold chosen on validation when the model was trained.

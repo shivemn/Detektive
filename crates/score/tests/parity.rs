@@ -80,18 +80,20 @@ fn refuses_garbage_and_models_it_cannot_read() {
 }
 
 #[test]
-fn refuses_a_model_trained_on_other_features() {
-    let dir = tempdir();
+fn refuses_a_model_that_needs_a_feature_not_computed_here() {
+    let dir = tempdir().join("unknown-feature");
+    std::fs::create_dir_all(&dir).unwrap();
     std::fs::copy(fixtures().join("model.onnx"), dir.join("model.onnx")).unwrap();
     let card = std::fs::read_to_string(fixtures().join("model.json")).unwrap();
-    // swap two feature names: same set, wrong order
-    let swapped = card
-        .replacen("\"hour\"", "\"@@\"", 1)
-        .replacen("\"weekday\"", "\"hour\"", 1)
-        .replacen("\"@@\"", "\"weekday\"", 1);
-    std::fs::write(dir.join("model.json"), swapped).unwrap();
+    let renamed = card.replacen("\"hour\"", "\"minute\"", 1);
+    std::fs::write(dir.join("model.json"), renamed).unwrap();
     let err = Model::load(&dir).unwrap_err().to_string();
-    assert!(err.contains("expects features"), "{err}");
+    assert!(err.contains("\"minute\""), "{err}");
+
+    let doubled = card.replacen("\"hour\"", "\"weekday\"", 1);
+    std::fs::write(dir.join("model.json"), doubled).unwrap();
+    let err = Model::load(&dir).unwrap_err().to_string();
+    assert!(err.contains("twice"), "{err}");
 }
 
 fn tempdir() -> PathBuf {
@@ -116,8 +118,8 @@ fn explanations_match_lightgbm_pred_contrib() {
         .collect();
     let model = Model::load(&fixtures()).unwrap();
     assert!(model.explains());
-    let names: Vec<&str> = detektive_score::feature_names().collect();
-    assert_eq!(&header[1..header.len() - 1], names.as_slice());
+    let names = model.feature_order();
+    assert_eq!(&header[1..header.len() - 1], names);
 
     let data = load::load_csv(&fixtures().join("sample.csv")).unwrap();
     let mut engine = Engine::new(EngineConfig::default());
