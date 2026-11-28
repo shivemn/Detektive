@@ -52,9 +52,13 @@ def frame(parquet: Path, graph: Path, scores: Path) -> tuple[pl.DataFrame, dict]
                    "shortest_cycle", "scatter_gather", "dst_fan_in", "pair_count")
     score = pl.read_csv(scores, schema={"tx_id": pl.UInt32, "score": pl.Float64})
     df = df.join(score, on="tx_id", how="left")
-    if df["score"].null_count():
-        raise ValueError("some payments have no score; was scores.csv made from the same data?")
     split = time_split(df.select("timestamp", "is_laundering"))
+    # only validation and test are read, so only they need a score (a model
+    # may not score its own training period, as the graph network does not)
+    unscored = df.filter(pl.col("timestamp") >= split.val_start)["score"].null_count()
+    if unscored:
+        raise ValueError(f"{unscored:,} validation or test payments have no score; "
+                         "was scores.csv made from the same data?")
     tail = sparse_tail_start(df.select("timestamp"))
     period = (
         pl.when(pl.col("timestamp") < split.val_start).then(pl.lit("train"))

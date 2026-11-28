@@ -38,3 +38,30 @@ def test_rules_rank_by_points_and_skip_what_does_not_fire():
 def test_rules_alone_counts_each_rule():
     r = rules_alone(toy()).filter(pl.col("rule") == "closes a ring of 3+ payments").row(0, named=True)
     assert (r["fires"], r["laundering"], r["recall"]) == (2, 2, 0.5)
+
+
+def test_scores_are_needed_from_validation_on_only(tmp_path):
+    from pathlib import Path
+
+    from detektive_ml.data import read_raw_csv
+    from detektive_ml.models.alert_budget import frame
+    from detektive_ml.split import time_split
+    from detektive_ml.synthetic import write_sample
+
+    raw = read_raw_csv(write_sample(tmp_path / "s.csv", rows=3000, seed=1))
+    raw.write_parquet(tmp_path / "s.parquet")
+    graph = raw.select("tx_id").with_columns(
+        shortest_cycle=pl.lit(0), scatter_gather=pl.lit(0), dst_fan_in=pl.lit(1), pair_count=pl.lit(1))
+    graph.write_csv(tmp_path / "g.csv")
+    split = time_split(raw.select("timestamp", "is_laundering"))
+    later = raw.filter(pl.col("timestamp") >= split.val_start).select("tx_id", score=pl.lit(0.5))
+    later.write_csv(tmp_path / "later.csv")
+    df, _ = frame(Path(tmp_path / "s.parquet"), tmp_path / "g.csv", tmp_path / "later.csv")
+    assert df.filter(pl.col("period") != "train")["score"].null_count() == 0
+
+    partial = later.head(later.height // 2)
+    partial.write_csv(tmp_path / "partial.csv")
+    import pytest
+
+    with pytest.raises(ValueError, match="validation or test payments have no score"):
+        frame(Path(tmp_path / "s.parquet"), tmp_path / "g.csv", tmp_path / "partial.csv")
