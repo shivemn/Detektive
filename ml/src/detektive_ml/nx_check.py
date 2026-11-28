@@ -10,7 +10,10 @@ NetworkX MultiDiGraph and asks NetworkX for
 - the cycles the payment closes: every simple path from the receiver back
   to the sender (`all_simple_paths`), kept if its payments can run in time
   order,
-- the widest scatter-gather the payment is part of, from neighbour sets.
+- the widest scatter-gather the payment is part of, from neighbour sets;
+- the shortest ring it closes in any time order, and how many there are:
+  every shortest path from the receiver back to the sender
+  (`all_shortest_paths`), whatever the times of its payments.
 
 None of the engine's ideas (adjacency lists, expiry index, per-counterparty
 counts, backward search, latest-payment-per-pair) are used here, so if the
@@ -37,8 +40,23 @@ CHECKED = [
     "src_out_degree", "src_fan_out", "src_in_degree", "src_fan_in",
     "dst_in_degree", "dst_fan_in", "dst_out_degree", "dst_fan_out",
     "pair_count", "cycles", "shortest_cycle", "scatter_gather",
-    "src_gather_scatter", "dst_gather_scatter",
+    "src_gather_scatter", "dst_gather_scatter", "shortest_loop", "loop_paths",
 ]
+
+
+def loops(g: nx.MultiDiGraph, s, d, max_len: int) -> tuple[int, int]:
+    """Payments in the shortest ring s -> d closes in any time order, and how
+    many distinct shortest rings (by their accounts) there are."""
+    if s == d:
+        return 0, 0
+    try:
+        paths = {tuple(p) for p in nx.all_shortest_paths(g, d, s)}
+    except nx.NetworkXNoPath:
+        return 0, 0
+    length = len(next(iter(paths)))  # accounts on the route back = payments in the ring
+    if length > max_len:
+        return 0, 0
+    return length, len(paths)
 
 
 def runs_in_time_order(g: nx.MultiDiGraph, path, until: int, own_key) -> bool:
@@ -89,6 +107,7 @@ def recount(transactions: pl.DataFrame, window_seconds: int, max_len: int) -> pl
                 + [middles(g, s, b) for b in set(g.successors(d)) if b != d]
                 + [0]
             )
+        loop_len, loop_paths = loops(g, s, d, max_len)
         fan = lambda nodes: len(set(nodes))  # noqa: E731
         rows.append({
             "tx_id": tx,
@@ -106,6 +125,8 @@ def recount(transactions: pl.DataFrame, window_seconds: int, max_len: int) -> pl
             "scatter_gather": sg,
             "src_gather_scatter": min(fan(g.predecessors(s)), fan(g.successors(s))),
             "dst_gather_scatter": min(fan(g.predecessors(d)), fan(g.successors(d))),
+            "shortest_loop": loop_len,
+            "loop_paths": loop_paths,
         })
     return pl.DataFrame(rows)
 
@@ -119,6 +140,7 @@ def compare(transactions_csv: Path, features_csv: Path, window_hours: float, max
     bad = joined.filter(differs | pl.col("cycles_engine").is_null())
     closing = expected.filter(pl.col("cycles") > 0).height
     wide = expected.filter(pl.col("scatter_gather") >= 3).height
+    loose = expected.filter((pl.col("shortest_loop") > 0) & (pl.col("cycles") == 0)).height
     if bad.height:
         print(f"{bad.height} of {joined.height} payments differ; first few:")
         with pl.Config(tbl_cols=-1):
@@ -126,7 +148,8 @@ def compare(transactions_csv: Path, features_csv: Path, window_hours: float, max
     else:
         print(
             f"all {joined.height} payments match NetworkX on {len(CHECKED)} features "
-            f"({closing} close a cycle, {wide} are in a scatter-gather 3 or more wide)"
+            f"({closing} close a cycle, {loose} more close a ring only out of time order, "
+            f"{wide} are in a scatter-gather 3 or more wide)"
         )
     return bad.height
 

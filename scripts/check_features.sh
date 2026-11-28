@@ -27,7 +27,7 @@ for hours in 24 1; do
         "$WORK/sample.csv" "$WORK/features.csv" --window-hours "$hours"
 done
 
-echo "== cycles, scatter-gather and degrees against NetworkX (dense sample)"
+echo "== cycles, rings in any order, scatter-gather and degrees against NetworkX (dense sample)"
 PYTHONPATH=ml/src python3 -m detektive_ml.synthetic "$WORK/dense.csv" \
     --rows 3000 --accounts 25 --banks 1 --seed 11 >/dev/null
 "$BIN" "$WORK/dense.csv" --window-hours 6 --max-cycle-len 8 --features "$WORK/dense_features.csv" 2>&1 |
