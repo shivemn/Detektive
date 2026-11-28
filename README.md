@@ -10,7 +10,7 @@ arrives. Every alert says which pattern it matched and why.
 The engine will be written in Rust. Models are trained in Python and served
 from Rust through ONNX.
 
-> **Status: week 12 of about 24.** What exists today is the data pipeline, the
+> **Status: week 13 of about 24.** What exists today is the data pipeline, the
 > evaluation protocol, a floor baseline, a Rust replayer that streams the data
 > in time order, a consumer service reading that stream from Redpanda,
 > Prometheus metrics with a Grafana dashboard, and the graph engine's features
@@ -19,7 +19,8 @@ from Rust through ONNX.
 > scatter-gather and gather-scatter for every payment). On top of those sit a
 > boosted-tree model trained on the features and exported to ONNX, and a Rust
 > scorer that runs it on every payment in the stream and publishes alerts.
-> Each alert says why it fired.
+> Each alert says why it fired. A graph network, trained offline, now beats
+> the tree model; it is not yet in the stream.
 
 ## Data
 
@@ -42,8 +43,10 @@ HI-Small, test set, mean ± std over 3 seeds, in percent.
 | --- | --- | --- | --- | --- |
 | XGBoost on single-row features (floor) | 12.38 ± 0.49 | 5.16 ± 0.22 | 23.07 ± 0.33 | 11.53 ± 0.38 |
 | XGBoost on row + graph features | 41.80 ± 0.99 | 38.68 ± 0.82 | 57.38 ± 0.80 | 58.17 ± 0.83 |
-| LightGBM on row + graph features | **42.79 ± 0.73** | **39.90 ± 0.53** | **58.61 ± 0.59** | **59.39 ± 0.50** |
+| LightGBM on row + graph features | 42.79 ± 0.73 | 39.90 ± 0.53 | 58.61 ± 0.59 | 59.39 ± 0.50 |
 | LightGBM on row + graph features, payment method left out | 31.59 ± 0.62 | 28.66 ± 0.12 | 49.98 ± 0.50 | 49.93 ± 0.20 |
+| Graph network (week 13), sees only earlier payments | **53.37 ± 0.35** | **46.26 ± 1.33** | **67.32 ± 0.49** | **62.17 ± 1.09** |
+| Graph network, payment method left out | 34.47 ± 1.49 | 27.15 ± 1.20 | 50.26 ± 1.40 | 45.79 ± 0.94 |
 
 The main columns leave out the near-empty last days of the data, which are
 mostly laundering and easy to catch; including them nearly doubles every
@@ -178,6 +181,24 @@ alone, where the method can give nothing away, the graph features lift PR-AUC
 from 8 to 45. They hold up without IBM's ACH quirk:
 [docs/models.md](docs/models.md#without-the-payment-method).
 
+## A graph network
+
+Week 13 adds a two-hop graph network in PyTorch. It scores each payment from
+the payments around its sender and receiver: the last 8 in and out of each,
+and the last 4 around each of those. All of them were made before the payment
+it scores, so it could run live. It marks where a neighbour is one of the
+payment's own two accounts, which lets it see payments back and forth and
+rings of three. It never sees account ids or labels.
+
+On HI-Small it beats the tree model clearly: F1 53.4 against 42.8, and 67.3
+including the sparse tail. That is level with published results that also use
+later payments. It catches more of every listed pattern, and its scores agree
+between validation and test far better than the trees' do.
+
+With the payment method left out, though, the two are about even, so much of
+the network's lead comes from IBM's ACH quirk. Details and the cost of running
+it: [docs/gnn.md](docs/gnn.md).
+
 ## Running it
 
 Python needs 3.10+; Rust needs a stable toolchain (`rustup`). The Redpanda
@@ -193,6 +214,11 @@ cd ..
 python -m detektive_ml.prepare data/raw/HI-Small_Trans.csv data/processed/hi_small.parquet
 python -m detektive_ml.explore data/processed/hi_small.parquet --patterns data/raw/HI-Small_Patterns.txt
 python -m detektive_ml.baselines.raw_xgb data/processed/hi_small.parquet
+
+# the graph network (CPU PyTorch; about 17 minutes a seed on 2 cores)
+pip install torch --index-url https://download.pytorch.org/whl/cpu
+pip install -e "ml[gnn]"
+python -m detektive_ml.gnn.train data/processed/hi_small.parquet
 ```
 
 ```bash
@@ -227,7 +253,8 @@ crates/    Rust: replay (the payment stream), consumer (reads it from Redpanda),
            graph (the time-windowed graph and its features), score (runs
            the exported model)
 observability/  Prometheus config, Grafana provisioning and dashboard
-ml/        Python: data loading, time split, evaluation, baselines, models
+ml/        Python: data loading, time split, evaluation, baselines, models,
+           the graph network
 docs/      design notes and the evaluation protocol
 data/      datasets (not committed)
 models/    trained models (not committed)
