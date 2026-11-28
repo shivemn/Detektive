@@ -20,5 +20,7 @@ jobs:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: ml/pyproject.toml
-      - run: pip install -e ".[dev]"
+      # CPU-only torch first, so the gnn extra does not pull the CUDA build
+      - run: pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - run: pip install -e ".[dev,gnn]"
       - run: pytest -q
