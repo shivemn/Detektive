@@ -12,9 +12,10 @@
 //!    goes, and reads the cheap features (degree, fan, scatter-gather) at
 //!    the right moment. Payments that leave the window are counted out at
 //!    once but left in the adjacency lists for now;
-//! 2. many threads search for cycles, each payment against the window as it
-//!    was for it: no payment older than its cutoff then, and none inserted
-//!    after it (every edge carries its insertion order);
+//! 2. many threads search for cycles and for rings in any time order, each
+//!    payment against the window as it was for it: no payment older than its
+//!    cutoff then, and none inserted after it (every edge carries its
+//!    insertion order);
 //! 3. one thread, in order again, folds the cycles found into the per-account
 //!    counts and finishes each payment's features.
 //!
@@ -31,6 +32,7 @@ use rustc_hash::{FxHashMap, FxHasher};
 use crate::cycles::{CycleFinder, Cycles, Hop};
 use crate::features::Features;
 use crate::graph::{Insert, Payment, WindowGraph};
+use crate::loops::{Loop, LoopFinder};
 use crate::scatter_gather::{ScatterGather, scatter_gather};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -43,6 +45,9 @@ pub struct EngineConfig {
     pub cycle_budget: u32,
     /// Accounts one scatter-gather search may look at before it stops.
     pub scatter_gather_budget: u32,
+    /// Payments one search for a ring in any time order may read before it
+    /// stops. Such rings are as long as `max_cycle_len` at most.
+    pub loop_budget: u32,
 }
 
 impl Default for EngineConfig {
@@ -54,6 +59,7 @@ impl Default for EngineConfig {
             max_cycle_len: 12,
             cycle_budget: 100_000,
             scatter_gather_budget: 100_000,
+            loop_budget: 100_000,
         }
     }
 }
@@ -66,16 +72,20 @@ pub struct Observation {
     pub features: Features,
     pub cycles: Cycles,
     pub scatter_gather: ScatterGather,
+    /// The shortest ring the payment closes in any time order.
+    pub loops: Loop,
 }
 
 #[derive(Debug)]
 pub struct Engine {
     graph: WindowGraph,
     finder: CycleFinder,
+    loop_finder: LoopFinder,
     members: CycleMembers,
     max_cycle_len: usize,
     cycle_budget: u32,
     sg_budget: u32,
+    loop_budget: u32,
 }
 
 /// A payment that went into the window, with what was read at that moment.
@@ -92,10 +102,12 @@ impl Engine {
         Self {
             graph: WindowGraph::new(cfg.window),
             finder: CycleFinder::new(cfg.max_cycle_len, cfg.cycle_budget),
+            loop_finder: LoopFinder::new(cfg.max_cycle_len, cfg.loop_budget),
             members: CycleMembers::default(),
             max_cycle_len: cfg.max_cycle_len,
             cycle_budget: cfg.cycle_budget,
             sg_budget: cfg.scatter_gather_budget,
+            loop_budget: cfg.loop_budget,
         }
     }
 
@@ -119,7 +131,10 @@ impl Engine {
         let cycles = self
             .finder
             .closing_as_of(&self.graph, &placed.p, placed.cutoff, placed.seq);
-        Some(self.finish(placed, cycles))
+        let loops =
+            self.loop_finder
+                .closing_as_of(&self.graph, &placed.p, placed.cutoff, placed.seq);
+        Some(self.finish(placed, cycles, loops))
     }
 
     /// Add a batch of payments, each with the watermark to move the window
@@ -138,23 +153,35 @@ impl Engine {
             .collect();
 
         let graph = &self.graph;
-        let (max_len, budget) = (self.max_cycle_len, self.cycle_budget);
-        let cycles: Vec<Option<Cycles>> = placed
+        let (max_len, budget, loop_budget) =
+            (self.max_cycle_len, self.cycle_budget, self.loop_budget);
+        let searched: Vec<Option<(Cycles, Loop)>> = placed
             .par_iter()
             .map_init(
-                || CycleFinder::new(max_len, budget),
-                |finder, placed| {
-                    placed
-                        .as_ref()
-                        .map(|pl| finder.closing_as_of(graph, &pl.p, pl.cutoff, pl.seq))
+                || {
+                    (
+                        CycleFinder::new(max_len, budget),
+                        LoopFinder::new(max_len, loop_budget),
+                    )
+                },
+                |(finder, loop_finder), placed| {
+                    placed.as_ref().map(|pl| {
+                        (
+                            finder.closing_as_of(graph, &pl.p, pl.cutoff, pl.seq),
+                            loop_finder.closing_as_of(graph, &pl.p, pl.cutoff, pl.seq),
+                        )
+                    })
                 },
             )
             .collect();
 
         let out = placed
             .into_iter()
-            .zip(cycles)
-            .map(|(placed, cycles)| Some(self.finish(placed?, cycles?)))
+            .zip(searched)
+            .map(|(placed, searched)| {
+                let (cycles, loops) = searched?;
+                Some(self.finish(placed?, cycles, loops))
+            })
             .collect();
         self.graph.tidy();
         out
@@ -175,7 +202,7 @@ impl Engine {
     }
 
     /// Fold in the cycles `placed` closes and finish its features.
-    fn finish(&mut self, placed: Placed, cycles: Cycles) -> Observation {
+    fn finish(&mut self, placed: Placed, cycles: Cycles, loops: Loop) -> Observation {
         let Placed {
             p,
             cutoff,
@@ -199,11 +226,14 @@ impl Engine {
         features.src_cycles = self.members.of(p.src);
         features.dst_cycles = self.members.of(p.dst);
         features.scatter_gather = scatter_gather.width();
+        features.shortest_loop = loops.length;
+        features.loop_paths = loops.paths;
         Observation {
             tx: p.tx,
             features,
             cycles,
             scatter_gather,
+            loops,
         }
     }
 

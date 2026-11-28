@@ -96,6 +96,23 @@ fn refuses_a_model_that_needs_a_feature_not_computed_here() {
     assert!(err.contains("twice"), "{err}");
 }
 
+#[test]
+fn an_older_model_reads_only_its_own_features() {
+    // the test model predates the loop features, so it names fewer features
+    // than this build computes; every_payment_scores_as_lightgbm_scored_it
+    // shows it still scores exactly as LightGBM did
+    let model = Model::load(&fixtures()).unwrap();
+    let all: Vec<&str> = detektive_score::feature_names().collect();
+    assert!(model.feature_order().len() < all.len());
+    assert!(!model.feature_order().iter().any(|f| f == "shortest_loop"));
+    assert!(
+        model
+            .feature_order()
+            .iter()
+            .all(|f| all.contains(&f.as_str()))
+    );
+}
+
 fn tempdir() -> PathBuf {
     let dir = std::env::temp_dir().join(format!("detektive-score-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

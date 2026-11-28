@@ -65,6 +65,11 @@ struct Args {
     #[arg(long, default_value_t = 100_000)]
     scatter_gather_budget: u32,
 
+    /// Payments one search for a ring in any time order may read before it
+    /// gives up
+    #[arg(long, default_value_t = 100_000)]
+    loop_budget: u32,
+
     /// Seconds of silence after which a partition stops holding the
     /// watermark back
     #[arg(long, default_value_t = 10)]
@@ -111,6 +116,7 @@ async fn main() -> Result<()> {
             max_cycle_len: args.max_cycle_len,
             cycle_budget: args.cycle_budget,
             scatter_gather_budget: args.scatter_gather_budget,
+            loop_budget: args.loop_budget,
             idle_partition: Duration::from_secs(args.idle_partition_secs),
         },
         model,

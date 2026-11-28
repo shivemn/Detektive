@@ -99,13 +99,48 @@ fn brute_scatter_gather(live: &[Payment], p: &Payment) -> u32 {
         .unwrap_or(0)
 }
 
-fn run(seed: u64, steps: usize, window: i64, accounts: u64, max_len: usize) -> (u32, u32) {
+/// The shortest ring `p` closes in any time order, recounted the plain way:
+/// a breadth-first search from `p.dst` alone over every earlier payment in
+/// the window, counting shortest routes back to `p.src` by their accounts.
+fn brute_loop(earlier: &[Payment], p: &Payment, max_len: usize) -> (u32, u32) {
+    if p.src == p.dst {
+        return (0, 0);
+    }
+    let mut next: BTreeMap<u32, std::collections::BTreeSet<u32>> = BTreeMap::new();
+    for e in earlier {
+        next.entry(e.src).or_default().insert(e.dst);
+    }
+    let mut routes: BTreeMap<u32, u64> = BTreeMap::from([(p.dst, 1)]);
+    let mut seen: std::collections::BTreeSet<u32> = [p.dst].into();
+    for steps in 1..max_len as u32 {
+        let mut reached: BTreeMap<u32, u64> = BTreeMap::new();
+        for (&a, &r) in &routes {
+            for &b in next.get(&a).into_iter().flatten() {
+                if !seen.contains(&b) {
+                    *reached.entry(b).or_default() += r;
+                }
+            }
+        }
+        if let Some(&r) = reached.get(&p.src) {
+            return (steps + 1, u32::try_from(r).unwrap_or(u32::MAX));
+        }
+        if reached.is_empty() {
+            break;
+        }
+        seen.extend(reached.keys());
+        routes = reached;
+    }
+    (0, 0)
+}
+
+fn run(seed: u64, steps: usize, window: i64, accounts: u64, max_len: usize) -> (u32, u32, u32) {
     let mut rng = Rng(seed);
     let mut engine = Engine::new(EngineConfig {
         window,
         max_cycle_len: max_len,
         cycle_budget: u32::MAX,
         scatter_gather_budget: u32::MAX,
+        loop_budget: u32::MAX,
     });
     let mut live: Vec<Payment> = Vec::new();
     // every cycle found so far: (latest first-payment time, accounts)
@@ -115,6 +150,8 @@ fn run(seed: u64, steps: usize, window: i64, accounts: u64, max_len: usize) -> (
     let mut watermark = i64::MIN;
     let (mut total, mut longest) = (0u32, 0u32);
     let mut widest = 0u32;
+    // payments closing a ring only when time order is ignored
+    let mut out_of_order_rings = 0u32;
 
     for step in 0..steps {
         clock += rng.below(20) as i64;
@@ -150,6 +187,26 @@ fn run(seed: u64, steps: usize, window: i64, accounts: u64, max_len: usize) -> (
         };
         live.push(p);
         let c = &obs.cycles;
+
+        // rings in any time order, recounted by a plain search from one end
+        assert!(!obs.loops.truncated);
+        let (len, paths) = brute_loop(&live[..live.len() - 1], &p, max_len);
+        assert_eq!(
+            (obs.features.shortest_loop, obs.features.loop_paths),
+            (len, paths),
+            "ring in any order at step {step}"
+        );
+        if len > 0 && c.count == 0 {
+            out_of_order_rings += 1;
+        }
+        // a ring in time order is also a ring in any order
+        if c.count > 0 {
+            assert!(
+                len > 0 && len <= c.shortest,
+                "loop {len} vs cycle {} at step {step}",
+                c.shortest
+            );
+        }
 
         // scatter-gather, recounted from every payment in the window
         assert!(!obs.scatter_gather.truncated);
@@ -273,22 +330,26 @@ fn run(seed: u64, steps: usize, window: i64, accounts: u64, max_len: usize) -> (
     }
     // the stream must contain real scatter-gathers, not just lone paths
     assert!(widest >= 3, "widest scatter-gather {widest}");
-    (total, longest)
+    (total, longest, out_of_order_rings)
 }
 
 #[test]
 fn matches_brute_force_on_random_streams() {
     let mut total = 0;
     let mut longest = 0;
+    let mut out_of_order = 0;
     for seed in 1..=40 {
-        let (t, l) = run(seed * 6151, 1_000, 300, 9, 6);
+        let (t, l, o) = run(seed * 6151, 1_000, 300, 9, 6);
         total += t;
         longest = longest.max(l);
+        out_of_order += o;
     }
-    // the streams must actually contain cycles, long ones included
-    eprintln!("{total} cycles, longest {longest}");
+    // the streams must actually contain cycles, long ones included, and
+    // rings that only exist out of time order
+    eprintln!("{total} cycles, longest {longest}, {out_of_order} rings only out of order");
     assert!(total > 500, "only {total} cycles");
     assert!(longest >= 5, "longest cycle {longest}");
+    assert!(out_of_order > 100, "only {out_of_order} rings out of order");
 }
 
 #[test]

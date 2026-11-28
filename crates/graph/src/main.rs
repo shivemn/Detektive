@@ -36,6 +36,11 @@ struct Args {
     #[arg(long, default_value_t = 100_000)]
     scatter_gather_budget: u32,
 
+    /// Payments one search for a ring in any time order may read before it
+    /// gives up
+    #[arg(long, default_value_t = 100_000)]
+    loop_budget: u32,
+
     /// Stop after this many transactions
     #[arg(long)]
     limit: Option<usize>,
@@ -93,9 +98,11 @@ fn main() -> Result<()> {
         max_cycle_len: args.max_cycle_len,
         cycle_budget: args.cycle_budget,
         scatter_gather_budget: args.scatter_gather_budget,
+        loop_budget: args.loop_budget,
     });
     let mut peak = Stats::default();
     let mut cycles = CycleSummary::default();
+    let mut loops = LoopSummary::default();
     let mut fans = FanSummary::default();
     let mut degrees = Degrees::default();
     let mut next_snapshot = i64::MIN;
@@ -126,6 +133,7 @@ fn main() -> Result<()> {
         // in time order nothing is ever too late
         for obs in observed.into_iter().flatten() {
             cycles.count(&obs.features, obs.cycles.truncated);
+            loops.count(&obs.loops);
             fans.count(obs.features.scatter_gather, obs.scatter_gather.truncated);
             if let Some(w) = out.as_mut() {
                 line.clear();
@@ -191,6 +199,7 @@ fn main() -> Result<()> {
         end.edges, end.accounts, end.evicted, end.too_late
     );
     cycles.report(args.max_cycle_len);
+    loops.report(args.max_cycle_len);
     fans.report();
     degrees.report();
     if let Some(path) = &args.features {
@@ -240,6 +249,46 @@ impl CycleSummary {
             .collect();
         if !shown.is_empty() {
             eprintln!("  payments by their shortest cycle: {}", shown.join(" | "));
+        }
+    }
+}
+
+/// Payments closing a ring in any time order, by the length of the shortest.
+#[derive(Default)]
+struct LoopSummary {
+    payments: u64,
+    truncated: u64,
+    by_length: Vec<u64>,
+}
+
+impl LoopSummary {
+    fn count(&mut self, l: &detektive_graph::Loop) {
+        self.truncated += u64::from(l.truncated);
+        if l.length == 0 {
+            return;
+        }
+        self.payments += 1;
+        let len = l.length as usize;
+        if len >= self.by_length.len() {
+            self.by_length.resize(len + 1, 0);
+        }
+        self.by_length[len] += 1;
+    }
+
+    fn report(&self, max_len: usize) {
+        eprintln!(
+            "rings of 2 to {max_len} payments in any time order: {} payments close one; {} searches stopped at the budget",
+            self.payments, self.truncated
+        );
+        let shown: Vec<String> = self
+            .by_length
+            .iter()
+            .enumerate()
+            .filter(|(_, n)| **n > 0)
+            .map(|(len, n)| format!("{len}: {n}"))
+            .collect();
+        if !shown.is_empty() {
+            eprintln!("  payments by their shortest ring: {}", shown.join(" | "));
         }
     }
 }

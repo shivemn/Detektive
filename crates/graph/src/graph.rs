@@ -312,12 +312,23 @@ impl WindowGraph {
 
     /// Payments `account` sent inside the window.
     pub fn out_edges(&self, account: u32) -> impl Iterator<Item = &Half> {
-        let cutoff = self.cutoff.unwrap_or(i64::MIN);
+        self.out_edges_as_of(account, self.cutoff.unwrap_or(i64::MIN), u32::MAX)
+    }
+
+    /// Payments `account` sent inside the window as it was when the payment
+    /// with insertion order `seq` went in, with cutoff `cutoff` (see
+    /// `in_edges_as_of`).
+    pub fn out_edges_as_of(
+        &self,
+        account: u32,
+        cutoff: i64,
+        seq: u32,
+    ) -> impl Iterator<Item = &Half> {
         self.nodes
             .get(account as usize)
             .into_iter()
             .flat_map(|n| n.out.iter())
-            .filter(move |h| h.ts >= cutoff)
+            .filter(move |h| h.ts >= cutoff && h.seq <= seq)
     }
 
     /// Payments `account` received inside the window.

@@ -47,6 +47,12 @@
 //! - sender's and receiver's gather-scatter: the smaller of the account's
 //!   fan-in and fan-out, so high only when many accounts pay it *and* it pays
 //!   many (money collected and spread again). All 0 to 3 for most accounts.
+//!
+//! And the rings the payment closes in any time order (`loops.rs`):
+//!
+//! - shortest loop: payments in the shortest ring it closes when the order
+//!   of the payments does not matter (0 if none);
+//! - loop paths: how many distinct rings of that length it closes.
 
 use crate::graph::{Payment, WindowGraph};
 
@@ -71,11 +77,13 @@ pub struct Features {
     pub scatter_gather: u32,
     pub src_gather_scatter: u32,
     pub dst_gather_scatter: u32,
+    pub shortest_loop: u32,
+    pub loop_paths: u32,
 }
 
 impl Features {
     /// Column names, in the order of `values`.
-    pub const NAMES: [&'static str; 19] = [
+    pub const NAMES: [&'static str; 21] = [
         "src_out_degree",
         "src_fan_out",
         "src_in_degree",
@@ -95,9 +103,11 @@ impl Features {
         "scatter_gather",
         "src_gather_scatter",
         "dst_gather_scatter",
+        "shortest_loop",
+        "loop_paths",
     ];
 
-    pub fn values(&self) -> [u32; 19] {
+    pub fn values(&self) -> [u32; 21] {
         [
             self.src_out_degree,
             self.src_fan_out,
@@ -118,6 +128,8 @@ impl Features {
             self.scatter_gather,
             self.src_gather_scatter,
             self.dst_gather_scatter,
+            self.shortest_loop,
+            self.loop_paths,
         ]
     }
 }
@@ -212,6 +224,8 @@ mod tests {
             scatter_gather: 17,
             src_gather_scatter: 18,
             dst_gather_scatter: 19,
+            shortest_loop: 20,
+            loop_paths: 21,
         };
         assert_eq!(f.values(), std::array::from_fn(|i| i as u32 + 1));
         assert_eq!(Features::NAMES.len(), f.values().len());

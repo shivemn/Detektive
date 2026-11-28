@@ -89,6 +89,7 @@ pub struct GraphSettings {
     pub max_cycle_len: usize,
     pub cycle_budget: u32,
     pub scatter_gather_budget: u32,
+    pub loop_budget: u32,
     pub idle_partition: Duration,
 }
 
@@ -102,6 +103,7 @@ impl Default for GraphSettings {
             max_cycle_len: engine.max_cycle_len,
             cycle_budget: engine.cycle_budget,
             scatter_gather_budget: engine.scatter_gather_budget,
+            loop_budget: engine.loop_budget,
             idle_partition: Duration::from_secs(10),
         }
     }
@@ -153,6 +155,7 @@ impl State {
                 max_cycle_len: settings.max_cycle_len,
                 cycle_budget: settings.cycle_budget,
                 scatter_gather_budget: settings.scatter_gather_budget,
+                loop_budget: settings.loop_budget,
             }),
             model: None,
             alerts: 0,

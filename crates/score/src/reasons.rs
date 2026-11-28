@@ -184,6 +184,15 @@ pub fn describe(index: usize, row: &Row, graph: &Features, window: &str) -> Stri
             "the receiver both collects and spreads money ({} in and out)",
             plural(g.dst_gather_scatter, "account", "accounts")
         ),
+        30 => match g.shortest_loop {
+            0 => "closes no ring, in any order of payments".to_owned(),
+            n => format!("closes a ring of {n} payments, counting payments made in any order"),
+        },
+        31 => match (g.shortest_loop, g.loop_paths) {
+            (0, _) => "closes no ring, in any order of payments".to_owned(),
+            (_, 1) => "there is one such ring".to_owned(),
+            (_, n) => format!("there are {n} such rings, through different accounts"),
+        },
         _ => format!("feature {index}"),
     }
 }
