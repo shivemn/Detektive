@@ -16,8 +16,28 @@ The network works in three steps:
 
 This is message passing in the GraphSAGE / GIN family, applied to a temporal
 neighbourhood, with the scored payment's two accounts marked as in the "ego
-IDs" of Egressy et al. Weeks 14–16 add the paper's other ideas.
+IDs" of Egressy et al. (2024).
+
+Week 14 adds the paper's other ideas as options (`Options`), each of which can
+be switched on alone:
+
+- **ports:** each neighbour carries its far account's port number within its
+  list (`sampler.ports`), so repeat payments to one account look different
+  from payments to many;
+- **directional:** payments in and payments out get their own message
+  weights. The network already reads both directions; this stops it from
+  having to describe both with one function;
+- **edge updates:** each hop-1 payment is updated with a summary of its near
+  account (U or V) before it is pooled, so a payment is read in the light of
+  everything else that account did;
+- **a third hop** (a third `ks` entry): each hop-2 account is summarised from
+  its own recent payments, as each hop-1 account is from hop 2.
+
+With every option off and two hops, this is the week 13 network, parameter
+for parameter.
 """
+
+from dataclasses import dataclass
 
 import torch
 from torch import nn
@@ -48,33 +68,97 @@ def masked_pool(x: torch.Tensor, mask: torch.Tensor, dims: tuple[int, ...]) -> t
     return torch.cat([mean, xm.amax(dim=dims), torch.log1p(count)], dim=-1)
 
 
+@dataclass(frozen=True)
+class Options:
+    ports: bool = False
+    directional: bool = False
+    edge_update: bool = False
+
+    @property
+    def name(self) -> str:
+        on = [n for n, v in (("ports", self.ports), ("dir", self.directional), ("edge", self.edge_update)) if v]
+        return "+".join(on) or "base"
+
+
+PORT_DIM = 4
+
+
 class TemporalGNN(nn.Module):
-    def __init__(self, cardinality: list[int], dim: int = 64, dropout: float = 0.1):
+    def __init__(self, cardinality: list[int], dim: int = 64, dropout: float = 0.1,
+                 ks: tuple[int, ...] = (8, 4), options: Options | None = None):
         super().__init__()
+        options = options or Options()
+        self.ks, self.options = tuple(ks), options
+        hops = len(self.ks)
+        port = PORT_DIM if options.ports else 0
+        pooled = 2 * dim + 1
+        # Built deepest hop first, in the order week 13 built them, so the
+        # default network starts from the same random weights.
         self.encode = PaymentEncoder(cardinality, dim)
-        # hop 2: payment + age + (far end is U, far end is V)
-        self.msg2 = nn.Sequential(nn.Linear(dim + 1 + 2, dim), nn.ReLU())
-        self.node = nn.Sequential(nn.Linear(2 * dim + 1, dim), nn.ReLU())
-        # hop 1: payment + age + far end is the other account + far account's summary
-        self.msg1 = nn.Sequential(nn.Linear(dim + 1 + 1 + dim, dim), nn.ReLU())
+        msg, node = {}, {}
+        for level in range(hops, 1, -1):
+            # payment + age + (far end is U, far end is V) [+ port] [+ far account's summary]
+            msg[level] = self._message(dim + 1 + 2 + port + (dim if level < hops else 0), dim)
+            node[level] = nn.Sequential(nn.Linear((2 if options.directional else 1) * pooled, dim), nn.ReLU())
+        self.deep_msg = nn.ModuleDict({str(k): v for k, v in msg.items()})
+        self.deep_node = nn.ModuleDict({str(k): v for k, v in node.items()})
+        # hop 1: payment + age + far end is the other account [+ port] + far account's summary
+        self.msg1 = self._message(dim + 1 + 1 + port + dim, dim)
         self.head = nn.Sequential(
-            nn.Linear(dim + 4 * (2 * dim + 1), 2 * dim), nn.ReLU(), nn.Dropout(dropout),
+            nn.Linear(dim + 4 * pooled, 2 * dim), nn.ReLU(), nn.Dropout(dropout),
             nn.Linear(2 * dim, dim), nn.ReLU(), nn.Linear(dim, 1),
         )
+        if options.ports:
+            self.port = nn.ModuleList(nn.Embedding(k, PORT_DIM) for k in self.ks)
+        if options.edge_update:
+            self.near = nn.Sequential(nn.Linear(pooled, dim), nn.ReLU())
+            self.update = nn.Sequential(nn.Linear(2 * dim, dim), nn.ReLU())
+
+    def _message(self, width: int, dim: int) -> nn.Module:
+        def one():
+            return nn.Sequential(nn.Linear(width, dim), nn.ReLU())
+
+        return nn.ModuleList([one(), one()]) if self.options.directional else one()
 
     def forward(self, t: dict[str, torch.Tensor]) -> torch.Tensor:
         """`t` holds, for B payments (see `train.tensors`):
         x_num/x_cat (B, ...): the payments themselves;
-        h1_* (B, 4, k1, ...): hop 1, with age, ego flag and mask;
-        h2_* (B, 4, k1, 2, k2, ...): hop 2, likewise."""
+        h1_* (B, 4, k1, ...): hop 1, with age, ego flag, port and mask;
+        h2_* (B, 4, k1, 2, k2, ...): hop 2, likewise; h3_* if there is a third hop."""
+        o = self.options
         own = self.encode(t["x_num"], t["x_cat"])
 
-        e2 = self.encode(t["h2_num"], t["h2_cat"])
-        m2 = self.msg2(torch.cat([e2, t["h2_age"].unsqueeze(-1), t["h2_ego"]], dim=-1))
-        w = self.node(masked_pool(m2, t["h2_mask"], dims=(-3, -2)))  # (B, 4, k1, dim)
+        w = None  # summary of each far account of the hop above, from the hop below it
+        for level in range(len(self.ks), 1, -1):
+            p = f"h{level}"
+            parts = [self.encode(t[f"{p}_num"], t[f"{p}_cat"]), t[f"{p}_age"].unsqueeze(-1), t[f"{p}_ego"]]
+            if o.ports:
+                parts.append(self.port[level - 1](t[f"{p}_port"]))
+            if w is not None:
+                parts.append(w)
+            x = torch.cat(parts, dim=-1)  # (..., 2, k, width): into and out of each account
+            msg = self.deep_msg[str(level)]
+            if o.directional:
+                m = torch.stack([msg[0](x[..., 0, :, :]), msg[1](x[..., 1, :, :])], dim=-3)
+                summary = masked_pool(m, t[f"{p}_mask"], dims=(-2,)).flatten(-2)
+            else:
+                summary = masked_pool(msg(x), t[f"{p}_mask"], dims=(-3, -2))
+            w = self.deep_node[str(level)](summary)
 
-        e1 = self.encode(t["h1_num"], t["h1_cat"])
-        m1 = self.msg1(torch.cat([e1, t["h1_age"].unsqueeze(-1), t["h1_ego"].unsqueeze(-1), w], dim=-1))
-        sides = masked_pool(m1, t["h1_mask"], dims=(-2,))  # (B, 4, 2*dim+1)
+        parts = [self.encode(t["h1_num"], t["h1_cat"]), t["h1_age"].unsqueeze(-1), t["h1_ego"].unsqueeze(-1)]
+        if o.ports:
+            parts.append(self.port[0](t["h1_port"]))
+        x = torch.cat(parts + [w], dim=-1)  # (B, 4, k1, width)
+        if o.directional:  # lists 0 and 2 are payments in, 1 and 3 payments out
+            m1 = torch.stack([self.msg1[d % 2](x[:, d]) for d in range(4)], dim=1)
+        else:
+            m1 = self.msg1(x)
+        mask = t["h1_mask"]
+        if o.edge_update:
+            near = torch.stack([masked_pool(m1[:, 2 * a : 2 * a + 2], mask[:, 2 * a : 2 * a + 2], dims=(1, 2))
+                                for a in (0, 1)], dim=1)  # (B, 2, pooled): U, V
+            near = self.near(near)[:, [0, 0, 1, 1]].unsqueeze(2).expand(-1, -1, m1.shape[2], -1)
+            m1 = m1 + self.update(torch.cat([m1, near], dim=-1))  # still never negative
+        sides = masked_pool(m1, mask, dims=(-2,))  # (B, 4, pooled)
 
         return self.head(torch.cat([own, sides.flatten(1)], dim=-1)).squeeze(-1)

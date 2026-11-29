@@ -4,16 +4,19 @@ For a payment from U to V, the network looks at:
 
 - hop 1: the last `k1` payments into U, out of U, into V and out of V;
 - hop 2: for each of those payments' other account W, the last `k2`
-  payments into W and out of W.
+  payments into W and out of W;
+- hop 3 (optional): for each hop-2 payment's other account Z, the last `k3`
+  payments into Z and out of Z.
 
 Every one of them came *before* the payment being scored in the stream, and
 inside the window (no older than the window length before it). Nothing later
-is ever read, so a score could have been computed live. Hop 2 is read as of
-the scored payment's arrival too, not as of the hop-1 payment's.
+is ever read, so a score could have been computed live. Deeper hops are read
+as of the scored payment's arrival too, not as of the hop-1 payment's.
 
 It also marks where a neighbour is one of the payment's own two accounts.
-That lets the network see a payment back and forth (V had paid U), and rings
-of three (V paid W, and W paid U).
+That lets the network see a payment back and forth (V had paid U), rings of
+three (V paid W, and W paid U) and, with a third hop, rings of four. Within
+each list, every neighbour also gets a port number (see `ports`).
 
 Lookups are vectorised. Each account's payments in and out are kept in stream
 order (a CSR layout), keyed by (account, position). "The last k before
@@ -57,20 +60,45 @@ class Index:
         return pos.reshape(*shape, k)
 
 
+
+
+def ports(far: np.ndarray) -> np.ndarray:
+    """Port numbers within each list of neighbours (last axis, oldest first).
+
+    The first account to appear in a list gets port 0, the next new one port
+    1, and so on. A payment to or from an account already seen in the list
+    gets that account's port. So the network can tell eight payments to eight
+    accounts from eight payments to the same one, which mean and max pooling
+    alone cannot. Ids are only compared, never used as inputs. Missing
+    entries (-1) get port 0 and are masked anyway."""
+    k = far.shape[-1]
+    missing = far < 0
+    f = np.where(missing, -1 - np.arange(k), far)  # missing entries never match
+    first = (f[..., :, None] == f[..., None, :]).argmax(axis=-2)  # first i with f[i] == f[j]
+    new = (first == np.arange(k)) & ~missing
+    rank = np.cumsum(new, axis=-1) - 1
+    return np.where(missing, 0, np.take_along_axis(rank, first, axis=-1))
+
+
 @dataclass
 class Batch:
+    """Hop h (0-based) has shape (B, 4, k1) for h = 0, then adds (2, k) per
+    hop: (B, 4, k1, 2, k2), (B, 4, k1, 2, k2, 2, k3). The 4 lists are into U,
+    out of U, into V and out of V; each 2 is into W, out of W."""
+
     target: np.ndarray  # (B,) positions of the payments scored
-    hop1: np.ndarray  # (B, 4, k1): into U, out of U, into V, out of V
-    hop1_ego: np.ndarray  # (B, 4, k1) the other account is the payment's other end
-    hop2: np.ndarray  # (B, 4, k1, 2, k2): into W, out of W
-    hop2_ego: np.ndarray  # (B, 4, k1, 2, k2, 2): the other account is U, is V
+    hops: list[np.ndarray]  # payment positions, -1 where there are fewer
+    egos: list[np.ndarray]  # hop 0: far end is the other account; deeper: (..., 2) far end is U, is V
+    ports: list[np.ndarray]  # port number of the far end within its list
 
 
 class Sampler:
-    def __init__(self, s: Stream, window: int, k1: int = 8, k2: int = 4):
+    def __init__(self, s: Stream, window: int, ks: tuple[int, ...] = (8, 4)):
+        if len(ks) < 2:
+            raise ValueError("need at least two hops")
         self.s = s
         self.window = window
-        self.k1, self.k2 = k1, k2
+        self.ks = tuple(ks)
         accounts = int(max(s.src.max(), s.dst.max())) + 1
         self.out = Index(s.src, accounts)
         self.into = Index(s.dst, accounts)
@@ -90,23 +118,30 @@ class Sampler:
 
     def sample(self, target: np.ndarray) -> Batch:
         s = self.s
+        b = len(target)
         u, v = s.src[target], s.dst[target]
         oldest = s.ts[target] - self.window
+        k1 = self.ks[0]
         ends = np.stack([u, v], axis=1)  # (B, 2)
         before = np.repeat(target[:, None], 2, axis=1)
-        h1 = self._both(ends, before, np.repeat(oldest[:, None], 2, axis=1), self.k1)  # (B, 2, 2, k1)
-        h1 = h1.reshape(len(target), 4, self.k1)  # U in, U out, V in, V out
-        outgoing = np.array([False, True, False, True])[None, :, None]
-        w = self.other_end(h1, outgoing)
-        far = np.where(np.arange(4)[None, :, None] < 2, v[:, None, None], u[:, None, None])
-        hop1_ego = (w == far) & (h1 >= 0)
+        h = self._both(ends, before, np.repeat(oldest[:, None], 2, axis=1), k1)  # (B, 2, 2, k1)
+        h = h.reshape(b, 4, k1)  # U in, U out, V in, V out
+        far = self.other_end(h, np.array([False, True, False, True])[None, :, None])
+        other = np.where(np.arange(4)[None, :, None] < 2, v[:, None, None], u[:, None, None])
+        hops, egos, port = [h], [(far == other) & (h >= 0)], [ports(far)]
 
-        shape = w.shape
-        before2 = np.broadcast_to(target[:, None, None], shape)
-        oldest2 = np.broadcast_to(oldest[:, None, None], shape)
-        h2 = self._both(np.maximum(w, 0), before2, oldest2, self.k2)  # (B, 4, k1, 2, k2)
-        h2 = np.where((h1 >= 0)[..., None, None], h2, -1)
-        z = self.other_end(h2, np.array([False, True])[None, None, None, :, None])
-        hop2_ego = np.stack([z == u[:, None, None, None, None], z == v[:, None, None, None, None]], axis=-1)
-        hop2_ego &= (h2 >= 0)[..., None]
-        return Batch(target, h1, hop1_ego, h2, hop2_ego)
+        for k in self.ks[1:]:
+            extra = (slice(None),) + (None,) * (far.ndim - 1)
+            shape = far.shape
+            before = np.broadcast_to(target[extra], shape)
+            old = np.broadcast_to(oldest[extra], shape)
+            h = self._both(np.maximum(far, 0), before, old, k)  # shape + (2, k)
+            h = np.where((far >= 0)[..., None, None], h, -1)
+            outgoing = np.array([False, True])[(None,) * far.ndim + (slice(None), None)]
+            far = self.other_end(h, outgoing)
+            deeper = (slice(None),) + (None,) * (far.ndim - 1)
+            ego = np.stack([far == u[deeper], far == v[deeper]], axis=-1) & (h >= 0)[..., None]
+            hops.append(h)
+            egos.append(ego)
+            port.append(ports(far))
+        return Batch(target, hops, egos, port)
