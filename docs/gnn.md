@@ -1,4 +1,4 @@
-# A graph network (week 13)
+# A graph network (weeks 13 and 14)
 
 Weeks 10 to 12 scored payments with boosted trees on features written by
 hand: degrees, fans, cycles, scatter-gathers. Week 13 asks whether a network
@@ -21,6 +21,8 @@ pip install -e "ml[gnn]"
 cd ml
 python -m detektive_ml.gnn.train ../data/processed/hi_small.parquet --scores
 python -m detektive_ml.gnn.train ../data/processed/hi_small.parquet --drop payment_format --scores
+# week 14: the network with port numbers, in/out weights and edge updates
+python -m detektive_ml.gnn.train ../data/processed/hi_small.parquet --ports --directional --edge-update --scores
 ```
 
 ## What the network sees
@@ -148,7 +150,7 @@ the two models are roughly even.
   account with their features, which the graph engine already almost has. It
   also needs a forward pass costing about 0.3 ms per payment on 2 CPU cores
   in batches of 4,096 (11 minutes for 2 million), against 14 µs for the
-  trees. Weeks 14–16 measure that cost one payment at a time.
+  trees. Week 16 measures that cost one payment at a time.
 
 ## Checks
 
@@ -163,15 +165,146 @@ the two models are roughly even.
   training-period statistics, and category codes are learned on training
   payments only.
 
-## Next (weeks 14–16)
+## Week 14: the rest of the Multi-GNN ideas
 
-- **The rest of the Multi-GNN ideas.** That means port numbering (which of an
-  account's payments came first), reverse message passing, and edge updates
-  between hops, plus a third hop.
+Egressy et al. (2024) adapt plain message passing to directed multigraphs
+like this one with three changes: ego IDs, port numbers and reverse message
+passing. Their best models also update the payments (edges) between layers.
+Week 13 used the ego IDs. Week 14 adds the rest, plus a third hop, each as a
+switch in `gnn/model.py` (`Options`) that can be turned on alone. All of them
+keep the week 13 rule: nothing after the scored payment is read.
+
+- **Port numbers.** In each list of neighbours, the first account to appear
+  gets port 0, the next new one port 1, and so on. A repeat payment to an
+  account already in the list gets that account's port (`sampler.ports`).
+  Pooling with mean and max cannot tell eight payments to eight accounts from
+  eight payments to one account. With ports it can. Account ids are only
+  compared, never used as inputs, as with the ego IDs.
+- **Separate weights for payments in and out.** The paper's "reverse message
+  passing" lets a network read payments out of an account as well as into it.
+  The week 13 network already did that, but it described both directions with
+  one function, and at hop 2 it pooled them together. Now each direction has
+  its own weights, and hop 2 is pooled per direction.
+- **Edge updates.** Before the hop-1 payments are pooled, each one is updated
+  with a summary of its near account, U or V, built from all of that
+  account's hop-1 payments. So a payment is read in the light of everything
+  else its account did, not on its own.
+- **A third hop.** Each hop-2 account is summarised from its last 2 payments
+  in and out, as each hop-1 account is from hop 2. This also marks rings of
+  four.
+
+With every switch off, the code builds the week 13 network, parameter for
+parameter. A one-epoch run reproduces week 13's first epoch exactly: loss
+0.2223 and watched-validation PR-AUC 43.88.
+
+### Choosing on validation only
+
+Trying several designs and keeping the one with the best test score would leak
+the test set into the choice. So the choice was made on validation alone:
+
+- the run without the payment method, since that is the one most likely to
+  carry over to a bank's own data;
+- seeds 0 and 1;
+- the same watched part of validation that early stopping uses;
+- training only (`--validation-only` never reads test).
+
+The rule, fixed before the runs: keep the design with the highest mean.
+
+| Design | Watched validation PR-AUC | Seeds 0, 1 |
+| --- | --- | --- |
+| Week 13 network | 67.85 | 67.28, 68.41 |
+| + port numbers | 69.55 | 70.08, 69.02 |
+| + separate in/out weights | 68.53 | 68.45, 68.60 |
+| + edge updates | 69.80 | 69.57, 70.03 |
+| **All three** | **69.97** | 70.03, 69.91 |
+| All three + a third hop | 69.37 | seed 0 only |
+
+**Each idea helps on its own, but together they add little.** Each one is
+worth 0.7 to 2 points over week 13. All three together beat the best single
+one by only 0.2, though with the smallest spread between seeds. All three
+are kept, by the rule.
+
+**The third hop was dropped.** An epoch took 4 to 4½ minutes instead of 46
+seconds, and seed 0 came out below the two-hop network with the same seed
+(69.37 against 70.03). The second seed was stopped, since it would have taken
+over an hour and could not have made the hop worth five times the cost.
+
+The kept network has 149,486 parameters, against 110,846. A seed takes about
+10% longer than in week 13 (18–21 minutes).
+
+### Results
+
+HI-Small test set, mean ± std over seeds 0, 1 and 2, in percent:
+
+| Model | F1 | PR-AUC | F1 incl. tail | PR-AUC incl. tail |
+| --- | --- | --- | --- | --- |
+| LightGBM, row + graph features (week 10) | 42.79 ± 0.73 | 39.90 ± 0.53 | 58.61 ± 0.59 | 59.39 ± 0.50 |
+| Graph network, week 13 | 53.37 ± 0.35 | 46.26 ± 1.33 | 67.32 ± 0.49 | 62.17 ± 1.09 |
+| **Graph network, week 14** | **55.08 ± 2.02** | **48.41 ± 2.40** | **68.69 ± 2.49** | **64.02 ± 2.06** |
+| LightGBM, payment method left out (week 12) | 31.59 ± 0.62 | 28.66 ± 0.12 | 49.98 ± 0.50 | 49.93 ± 0.20 |
+| Graph network, week 13, payment method left out | 34.47 ± 1.49 | 27.15 ± 1.20 | 50.26 ± 1.40 | 45.79 ± 0.94 |
+| **Graph network, week 14, payment method left out** | **39.46 ± 1.08** | **33.35 ± 0.81** | **56.96 ± 1.24** | **52.22 ± 0.81** |
+
+**Without the payment method, the gain is large.** F1 rises by 5.0 points
+and PR-AUC by 6.2. In week 13 the network was only level with the trees in
+this setting. Now it is ahead of them by 7.9 points of F1 and 4.7 of PR-AUC,
+and by 7.0 and 2.3 including the tail. That is the more important result of
+the week: the network's lead no longer rests mainly on IBM's ACH quirk. Ports
+and edge updates give it more of the structure that the payment method used
+to stand in for.
+
+**With the payment method, the gain is small.** F1 rises by 1.7 and PR-AUC by
+2.2. That is about one standard deviation, and the seeds now spread more (F1
+52.6, 55.2 and 57.5). It is probably real, since every summary number moved
+the same way, but it is not established by three seeds.
+
+**At a review budget** (seed 0, test period without the tail; seed 0 is the
+weakest of the three with the payment method):
+
+| Alerts a day | Week 14 precision | Week 14 recall | Week 13 precision | Week 13 recall |
+| --- | --- | --- | --- | --- |
+| 25 | 87% | 5.7% | 87% | 5.7% |
+| 100 | 83% | 21.7% | 84% | 22.0% |
+| 250 | 62% | 40.9% | 63% | 41.0% |
+| 1,000 | 22% | 58.3% | 22% | 57.3% |
+| 100, payment method left out | 69% | 18.2% | 65% | 17.1% |
+
+With the payment method, the queue is no different from week 13's. Without
+it, 100 alerts a day are 69% laundering, against 65% for week 13's network
+and 62% for the trees.
+
+**Recall by pattern** at the seed-0 threshold, with the payment method, holds
+or moves up for every listed pattern. Bipartite goes from 60% to 75%, gather-scatter
+from 86% to 90%, fan-in from 69% to 72% and rings from 62% to 65%. Laundering
+that belongs to no listed pattern, 40% of the test set, is still caught less
+than 1% of the time. Without the payment method, recall ranges from 38% for
+stacks to 69% for fan-outs.
+
+**The gap between validation and test is about as small as in week 13.** With the payment method,
+validation F1 is 57–62 and test F1 53–58. Without it, validation F1 is 45–48
+and test F1 38–41.
+
+### What this means
+
+- The network is now the better model in both settings, not only where the
+  payment method can give laundering away. Without the method it is about 8
+  F1 points ahead of the trees, and that is the estimate most likely to carry
+  over to real data.
+- The design was chosen on validation, without the payment method, and it
+  helped with the method too, if only a little. The test set played no part
+  in the choice.
+- A deeper neighbourhood is not where the gains are. A third hop cost five
+  times as much and did not help, so the live network can stay at two hops.
+
+## Next (weeks 15–16)
+
 - **Use the network and the trees together.** Either give the trees the
   network's score as a feature, or give the network the hand-written graph
-  features.
+  features (rings, scatter-gathers, fans), which a two-hop network can only
+  partly see.
 - **The cost of running it live.** A forward pass per payment in the
-  consumer, and what it does to latency.
-- **More attention to the run without the payment method**, since that is
-  the one most likely to carry over to real data.
+  consumer, and what it does to latency. The stream would have to keep the
+  last 8 payments in and out of every account, with their features.
+- **The laundering in no listed pattern** (40% of the test set), which no
+  model here catches. It is worth finding out what, if anything, sets it
+  apart.
