@@ -10,7 +10,7 @@ arrives. Every alert says which pattern it matched and why.
 The engine will be written in Rust. Models are trained in Python and served
 from Rust through ONNX.
 
-> **Status: week 13 of about 24.** What exists today is the data pipeline, the
+> **Status: week 14 of about 24.** What exists today is the data pipeline, the
 > evaluation protocol, a floor baseline, a Rust replayer that streams the data
 > in time order, a consumer service reading that stream from Redpanda,
 > Prometheus metrics with a Grafana dashboard, and the graph engine's features
@@ -20,7 +20,8 @@ from Rust through ONNX.
 > boosted-tree model trained on the features and exported to ONNX, and a Rust
 > scorer that runs it on every payment in the stream and publishes alerts.
 > Each alert says why it fired. A graph network, trained offline, now beats
-> the tree model; it is not yet in the stream.
+> the tree model, with or without the payment method; it is not yet in the
+> stream.
 
 ## Data
 
@@ -45,8 +46,10 @@ HI-Small, test set, mean ± std over 3 seeds, in percent.
 | XGBoost on row + graph features | 41.80 ± 0.99 | 38.68 ± 0.82 | 57.38 ± 0.80 | 58.17 ± 0.83 |
 | LightGBM on row + graph features | 42.79 ± 0.73 | 39.90 ± 0.53 | 58.61 ± 0.59 | 59.39 ± 0.50 |
 | LightGBM on row + graph features, payment method left out | 31.59 ± 0.62 | 28.66 ± 0.12 | 49.98 ± 0.50 | 49.93 ± 0.20 |
-| Graph network (week 13), sees only earlier payments | **53.37 ± 0.35** | **46.26 ± 1.33** | **67.32 ± 0.49** | **62.17 ± 1.09** |
-| Graph network, payment method left out | 34.47 ± 1.49 | 27.15 ± 1.20 | 50.26 ± 1.40 | 45.79 ± 0.94 |
+| Graph network (week 13), sees only earlier payments | 53.37 ± 0.35 | 46.26 ± 1.33 | 67.32 ± 0.49 | 62.17 ± 1.09 |
+| Graph network (week 13), payment method left out | 34.47 ± 1.49 | 27.15 ± 1.20 | 50.26 ± 1.40 | 45.79 ± 0.94 |
+| Graph network (week 14), with ports, in/out weights, edge updates | **55.08 ± 2.02** | **48.41 ± 2.40** | **68.69 ± 2.49** | **64.02 ± 2.06** |
+| Graph network (week 14), payment method left out | 39.46 ± 1.08 | 33.35 ± 0.81 | 56.96 ± 1.24 | 52.22 ± 0.81 |
 
 The main columns leave out the near-empty last days of the data, which are
 mostly laundering and easy to catch; including them nearly doubles every
@@ -195,9 +198,15 @@ including the sparse tail. That is level with published results that also use
 later payments. It catches more of every listed pattern, and its scores agree
 between validation and test far better than the trees' do.
 
-With the payment method left out, though, the two are about even, so much of
-the network's lead comes from IBM's ACH quirk. Details and the cost of running
-it: [docs/gnn.md](docs/gnn.md).
+With the payment method left out, though, week 13's network was only about
+even with the trees, so much of its lead came from IBM's ACH quirk. Week 14
+adds the rest of the published network's ideas: port numbers (so it can tell
+many payments to one account from payments to many), separate weights for
+payments in and out, and updating each neighbour payment with its account's
+summary. The design was chosen on validation, without the payment method.
+Without the method the network now scores 39.5 F1 against the trees' 31.6;
+with it, 55.1. A third hop cost five times as much and did not help. Details
+and the cost of running it: [docs/gnn.md](docs/gnn.md).
 
 ## Running it
 
@@ -215,10 +224,10 @@ python -m detektive_ml.prepare data/raw/HI-Small_Trans.csv data/processed/hi_sma
 python -m detektive_ml.explore data/processed/hi_small.parquet --patterns data/raw/HI-Small_Patterns.txt
 python -m detektive_ml.baselines.raw_xgb data/processed/hi_small.parquet
 
-# the graph network (CPU PyTorch; about 17 minutes a seed on 2 cores)
+# the graph network (CPU PyTorch; about 20 minutes a seed on 2 cores)
 pip install torch --index-url https://download.pytorch.org/whl/cpu
 pip install -e "ml[gnn]"
-python -m detektive_ml.gnn.train data/processed/hi_small.parquet
+python -m detektive_ml.gnn.train data/processed/hi_small.parquet --ports --directional --edge-update
 ```
 
 ```bash
