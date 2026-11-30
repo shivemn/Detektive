@@ -9,7 +9,9 @@
 //! the watermark, the slowest partition's clock, so a partition that is
 //! behind never has its payments evicted before they arrive. With a model
 //! loaded, each payment is then scored on its row and graph features, and
-//! alerts when its score reaches the model's threshold.
+//! alerts when its score reaches the model's threshold. With a graph network
+//! loaded too, each payment is also scored by the network, in shadow: its
+//! score is measured and reported, but only the trees raise alerts.
 
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
@@ -20,7 +22,7 @@ use detektive_graph::{
 
 use detektive_replay::india;
 use detektive_replay::model::{Currency, PaymentFormat};
-use detektive_score::{Explanation, Model, Row};
+use detektive_score::{Explanation, Live, Model, Row};
 
 use crate::bitset::BitSet;
 use crate::event::{DecodeError, decode};
@@ -46,6 +48,8 @@ pub enum Outcome {
         /// The model's verdict, when a model is loaded and the payment made
         /// it into the window.
         scored: Option<Scored>,
+        /// The graph network's verdict, likewise.
+        network: Option<NetworkScored>,
     },
     Duplicate,
     Bad(DecodeError),
@@ -62,6 +66,16 @@ pub struct Scored {
     /// For an alert, when the model can explain itself: the reasons behind
     /// the score, and the time it took to work them out.
     pub explanation: Option<Box<(Explanation, Duration)>>,
+}
+
+/// The graph network's score for a payment (shadow: it does not alert).
+#[derive(Debug, Clone, PartialEq)]
+pub struct NetworkScored {
+    pub score: f64,
+    /// The score reached the network's own threshold.
+    pub over_threshold: bool,
+    /// Time spent in the network, history update included.
+    pub took: Duration,
 }
 
 /// How many reasons an alert carries.
@@ -128,6 +142,9 @@ pub struct State {
     pub engine: Engine,
     pub model: Option<Model>,
     pub alerts: u64,
+    pub network: Option<Live>,
+    /// Payments the network scored at or above its own threshold.
+    pub network_over: u64,
     window_words: String,
 }
 
@@ -159,6 +176,8 @@ impl State {
             }),
             model: None,
             alerts: 0,
+            network: None,
+            network_over: 0,
             window_words: describe_window(settings.window),
         }
     }
@@ -166,6 +185,12 @@ impl State {
     /// Score every payment with this model from now on.
     pub fn with_model(mut self, model: Model) -> Self {
         self.model = Some(model);
+        self
+    }
+
+    /// Also score every payment with this graph network, in shadow.
+    pub fn with_network(mut self, live: Live) -> Self {
+        self.network = Some(live);
         self
     }
 
@@ -225,20 +250,34 @@ impl State {
             format,
         };
         let observation = self.engine.add(payment);
+        let row = Row {
+            ts: event.ts,
+            src: event.src,
+            dst: event.dst,
+            src_bank: event.src_bank,
+            dst_bank: event.dst_bank,
+            amount_paid: event.amount,
+            paid_currency: Currency::from_code(&event.currency),
+            amount_received: event.received_amount,
+            received_currency: Currency::from_code(&event.received_currency),
+            format: parsed_format,
+        };
+        let network = match (self.network.as_mut(), &observation) {
+            (Some(live), Some(obs)) => {
+                let clock = Instant::now();
+                let score = live.score(&row, Some(&obs.features));
+                let over_threshold = score >= live.network.threshold();
+                self.network_over += u64::from(over_threshold);
+                Some(NetworkScored {
+                    score,
+                    over_threshold,
+                    took: clock.elapsed(),
+                })
+            }
+            _ => None,
+        };
         let scored = match (&self.model, &observation) {
             (Some(model), Some(obs)) => {
-                let row = Row {
-                    ts: event.ts,
-                    src: event.src,
-                    dst: event.dst,
-                    src_bank: event.src_bank,
-                    dst_bank: event.dst_bank,
-                    amount_paid: event.amount,
-                    paid_currency: Currency::from_code(&event.currency),
-                    amount_received: event.received_amount,
-                    received_currency: Currency::from_code(&event.received_currency),
-                    format: parsed_format,
-                };
                 let clock = Instant::now();
                 let score = model.score(&row, &obs.features);
                 let took = clock.elapsed();
@@ -267,6 +306,7 @@ impl State {
             too_late: observation.is_none(),
             observation,
             scored,
+            network,
         }
     }
 
@@ -313,6 +353,7 @@ mod tests {
             too_late: false,
             observation: None,
             scored: None,
+            network: None,
         }
     }
 
@@ -330,6 +371,7 @@ mod tests {
                 too_late,
                 observation: None,
                 scored: None,
+                network: None,
             },
             other => other,
         }
@@ -401,6 +443,7 @@ mod tests {
                 too_late: false,
                 observation: None,
                 scored: None,
+                network: None,
             }
         );
         assert_eq!(s.behind_partition(), 1);
@@ -591,6 +634,7 @@ mod tests {
             Outcome::Processed {
                 too_late: true,
                 scored: None,
+                network: None,
                 ..
             }
         ));

@@ -2,7 +2,7 @@
 //! cluster. The clients speak the real Kafka protocol; only the broker is a
 //! stand-in, so these run anywhere `cargo test` does, CI included.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -83,6 +83,7 @@ fn config(brokers: &str, group: &str) -> Config {
         report_every: Duration::from_secs(60),
         graph: Default::default(),
         model: None,
+        network: None,
         alerts_topic: None,
     }
 }
@@ -403,6 +404,15 @@ async fn alerts_reach_the_alerts_topic_and_match_lightgbm() {
             (id.parse().unwrap(), score.parse().unwrap())
         })
         .collect();
+    let pytorch: HashMap<u32, f64> = std::fs::read_to_string(fixtures.join("network/scores.csv"))
+        .unwrap()
+        .lines()
+        .skip(1)
+        .map(|l| {
+            let (id, score) = l.trim_end().split_once(',').unwrap();
+            (id.parse().unwrap(), score.parse().unwrap())
+        })
+        .collect();
 
     // one partition, so payments arrive in time order and see exactly the
     // graph the batch tool saw
@@ -416,6 +426,7 @@ async fn alerts_reach_the_alerts_topic_and_match_lightgbm() {
         topic: "payments-one".to_owned(),
         stop_after: Some(data.transactions.len() as u64),
         model: Some(model),
+        network: Some(fixtures.join("network")),
         alerts_topic: Some("alerts".to_owned()),
         ..config(&brokers, "scoring")
     })
@@ -445,7 +456,14 @@ async fn alerts_reach_the_alerts_topic_and_match_lightgbm() {
                     .iter()
                     .all(|r| r["text"].as_str().is_some_and(|t| !t.is_empty()))
             );
-            alerted.insert(alert["tx_id"].as_u64().unwrap() as u32);
+            // and carries the graph network's score, in shadow, as PyTorch gave it
+            let tx = alert["tx_id"].as_u64().unwrap() as u32;
+            let network = alert["network"]["score"].as_f64().unwrap();
+            assert!(
+                (network - pytorch[&tx]).abs() < 1e-5,
+                "payment {tx}: network {network}"
+            );
+            alerted.insert(tx);
             if alerted.len() as u64 == summary.alerts {
                 break;
             }

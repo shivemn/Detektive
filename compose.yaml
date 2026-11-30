@@ -12,7 +12,9 @@
 # To score payments, export a model into ./models (see docs/scoring.md) and
 # set DETEKTIVE_MODEL=/models, on the command line or in .env. Without it the
 # consumer builds the graph but scores nothing. DETEKTIVE_MODEL_DIR points the
-# mount somewhere other than ./models.
+# mount somewhere other than ./models. To score with the graph network too,
+# in shadow, save one into ./models/network (see docs/gnn.md) and set
+# DETEKTIVE_NETWORK=/models/network.
 #
 # Another project already on one of those ports? Pick others, on the command
 # line or in a .env file next to this one (kept out of git):
@@ -95,7 +97,7 @@ services:
     depends_on:
       topics:
         condition: service_completed_successfully
-    command: ["--brokers", "redpanda:9092", "--metrics-addr", "0.0.0.0:9898", "--model", "${DETEKTIVE_MODEL:-none}"]
+    command: ["--brokers", "redpanda:9092", "--metrics-addr", "0.0.0.0:9898", "--model", "${DETEKTIVE_MODEL:-none}", "--network", "${DETEKTIVE_NETWORK:-none}"]
     ports:
       - "${METRICS_PORT:-9898}:9898"
     volumes:

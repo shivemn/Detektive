@@ -1,7 +1,10 @@
 //! Reads the `payments` topic, decodes each event, keeps running counts,
 //! adds every new payment to the time-windowed graph (`detektive-graph`) and,
 //! with a model loaded, scores it (`detektive-score`). A payment that reaches
-//! the model's threshold is logged and written to an alerts topic.
+//! the model's threshold is logged and written to an alerts topic. With a
+//! graph network loaded too, every payment is also scored by it in shadow:
+//! its score and timing go to the metrics and into each alert, but it raises
+//! no alerts of its own.
 //!
 //! Delivery is at-least-once, built from three rules:
 //!
@@ -29,7 +32,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
 use detektive_graph::Observation;
-use detektive_score::Model;
+use detektive_score::{Live, Model};
 use rdkafka::config::ClientConfig;
 use rdkafka::consumer::{CommitMode, Consumer, StreamConsumer};
 use rdkafka::error::{KafkaError, RDKafkaErrorCode};
@@ -38,7 +41,7 @@ use rdkafka::producer::{FutureProducer, FutureRecord};
 use tracing::{info, warn};
 
 use crate::metrics::{Assignment, Metrics, MetricsContext};
-use crate::state::{Outcome, Scored, State};
+use crate::state::{NetworkScored, Outcome, Scored, State};
 
 pub use crate::state::GraphSettings;
 
@@ -57,6 +60,9 @@ pub struct Config {
     pub graph: GraphSettings,
     /// Score payments with this model. `None` builds the graph only.
     pub model: Option<Model>,
+    /// Also score every payment, in shadow, with the graph network saved in
+    /// this directory (network.safetensors and network.json).
+    pub network: Option<std::path::PathBuf>,
     /// Where alerts go. `None` only logs them.
     pub alerts_topic: Option<String>,
 }
@@ -148,6 +154,19 @@ pub async fn run(
         metrics.threshold.set(model.threshold());
         state = state.with_model(model);
     }
+    if let Some(dir) = &cfg.network {
+        let live = Live::load(dir)
+            .with_context(|| format!("loading the graph network in {}", dir.display()))?;
+        let card = live.network.card();
+        info!(
+            dim = card.dim,
+            neighbours = ?card.ks,
+            graph_inputs = %card.options.graph,
+            threshold = live.network.threshold(),
+            "scoring with the graph network too, in shadow"
+        );
+        state = state.with_network(live);
+    }
     let mut dead_lettered = 0u64;
     let mut progress = Progress::new();
     let mut first_message: Option<Instant> = None;
@@ -201,7 +220,7 @@ pub async fn run(
                 let outcome = state.handle(partition, message.payload(), last_message);
                 metrics.handle_time.observe(last_message.elapsed().as_secs_f64());
                 match outcome {
-                    Outcome::Processed { lateness, behind_partition, observation, scored, .. } => {
+                    Outcome::Processed { lateness, behind_partition, observation, scored, network, .. } => {
                         metrics.messages.with_label_values(&["processed"]).inc();
                         metrics.event_lateness.observe(lateness as f64);
                         if lateness > 0 {
@@ -209,6 +228,17 @@ pub async fn run(
                         }
                         if behind_partition > 0 {
                             metrics.behind_partition.with_label_values(&[&partition.to_string()]).inc();
+                        }
+                        if let Some(n) = &network {
+                            metrics.network_scored.inc();
+                            metrics.network_time.observe(n.took.as_secs_f64());
+                            if n.over_threshold {
+                                metrics.network_over.inc();
+                            }
+                            if let Some(live) = &state.network {
+                                metrics.network_history.set(live.history.stored() as i64);
+                                metrics.network_bytes.set(live.history.bytes() as i64);
+                            }
                         }
                         if let (Some(s), Some(o)) = (&scored, &observation) {
                             metrics.scored.inc();
@@ -220,7 +250,7 @@ pub async fn run(
                                     metrics.explain_time.observe(took.as_secs_f64());
                                 }
                                 let threshold = state.model.as_ref().map_or(1.0, Model::threshold);
-                                let alert = alert_json(&message, o, s, threshold);
+                                let alert = alert_json(&message, o, s, threshold, network.as_ref(), state.network.as_ref());
                                 let because = s
                                     .explanation
                                     .as_deref()
@@ -358,7 +388,14 @@ fn end_to_end_latency(ts: Timestamp) -> Option<f64> {
 /// expected log-odds plus every feature's share, not just the top few, is the
 /// payment's log-odds. The ring is the accounts of the shortest ring the
 /// payment closes, if any.
-fn alert_json(msg: &BorrowedMessage<'_>, o: &Observation, s: &Scored, threshold: f64) -> String {
+fn alert_json(
+    msg: &BorrowedMessage<'_>,
+    o: &Observation,
+    s: &Scored,
+    threshold: f64,
+    network: Option<&NetworkScored>,
+    live: Option<&Live>,
+) -> String {
     let f = &o.features;
     let payment: serde_json::Value = msg
         .payload()
@@ -370,6 +407,11 @@ fn alert_json(msg: &BorrowedMessage<'_>, o: &Observation, s: &Scored, threshold:
         "threshold": threshold,
         "payment": payment,
         "explanation": s.explanation.as_deref().map(|(e, _)| e),
+        // the graph network's view, in shadow: reported, never the reason for the alert
+        "network": network.zip(live).map(|(n, l)| serde_json::json!({
+            "score": n.score,
+            "threshold": l.network.threshold(),
+        })),
         "graph": {
             "pair_count": f.pair_count,
             "sender_fan_out": f.src_fan_out,

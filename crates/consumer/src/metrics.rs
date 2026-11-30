@@ -73,6 +73,11 @@ pub struct Metrics {
     pub score_time: Histogram,
     pub explain_time: Histogram,
     pub threshold: Gauge,
+    pub network_scored: IntCounter,
+    pub network_over: IntCounter,
+    pub network_time: Histogram,
+    pub network_history: IntGauge,
+    pub network_bytes: IntGauge,
 }
 
 impl Metrics {
@@ -255,6 +260,31 @@ impl Metrics {
                 "detektive_score_threshold",
                 "The loaded model's alert threshold",
             )?,
+            network_scored: IntCounter::new(
+                "detektive_network_payments_total",
+                "Payments the graph network scored (in shadow)",
+            )?,
+            network_over: IntCounter::new(
+                "detektive_network_over_threshold_total",
+                "Payments the graph network scored at or above its own threshold (not alerted)",
+            )?,
+            network_time: Histogram::with_opts(
+                HistogramOpts::new(
+                    "detektive_network_seconds",
+                    "Time the graph network takes to score one payment and remember it",
+                )
+                .buckets(vec![
+                    1e-5, 2.5e-5, 5e-5, 1e-4, 2e-4, 3e-4, 5e-4, 7.5e-4, 1e-3, 2e-3, 5e-3, 1e-2,
+                ]),
+            )?,
+            network_history: IntGauge::new(
+                "detektive_network_history_payments",
+                "Payments the graph network keeps (those still inside its window)",
+            )?,
+            network_bytes: IntGauge::new(
+                "detektive_network_history_bytes",
+                "Memory the graph network's history holds, roughly",
+            )?,
             registry,
         };
         m.registry.register(Box::new(m.messages.clone()))?;
@@ -290,6 +320,11 @@ impl Metrics {
         m.registry.register(Box::new(m.score_time.clone()))?;
         m.registry.register(Box::new(m.explain_time.clone()))?;
         m.registry.register(Box::new(m.threshold.clone()))?;
+        m.registry.register(Box::new(m.network_scored.clone()))?;
+        m.registry.register(Box::new(m.network_over.clone()))?;
+        m.registry.register(Box::new(m.network_time.clone()))?;
+        m.registry.register(Box::new(m.network_history.clone()))?;
+        m.registry.register(Box::new(m.network_bytes.clone()))?;
         // make every outcome visible from the start, at 0
         for outcome in ["processed", "duplicate", "bad"] {
             m.messages.with_label_values(&[outcome]);

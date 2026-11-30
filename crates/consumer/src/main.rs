@@ -80,6 +80,12 @@ struct Args {
     #[arg(long, default_value = "none")]
     model: String,
 
+    /// Directory with network.safetensors and network.json (see docs/gnn.md):
+    /// score every payment with the graph network too, in shadow; "none" for
+    /// no network
+    #[arg(long, default_value = "none")]
+    network: String,
+
     /// Topic for alerts ("none" to only log them)
     #[arg(long, default_value = "alerts")]
     alerts_topic: String,
@@ -120,6 +126,7 @@ async fn main() -> Result<()> {
             idle_partition: Duration::from_secs(args.idle_partition_secs),
         },
         model,
+        network: (args.network != "none").then(|| args.network.clone().into()),
         alerts_topic: (args.alerts_topic != "none").then_some(args.alerts_topic),
     };
     let metrics = Arc::new(Metrics::new()?);
