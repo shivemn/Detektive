@@ -9,9 +9,14 @@
 //! A tree ensemble is a few hundred small trees, and walking them directly
 //! takes microseconds. The pure-Rust runtime tried first (tract) took about
 //! 30 ms per payment on the same model. See docs/scoring.md.
+//!
+//! `network` scores with the graph network instead (week 16): the same
+//! arithmetic as the PyTorch model, one payment at a time, over a history of
+//! each account's recent payments. See docs/gnn.md.
 
 pub mod forest;
 pub mod model;
+pub mod network;
 pub mod onnx;
 pub mod reasons;
 pub mod row;
@@ -19,5 +24,6 @@ pub mod shap;
 
 pub use forest::Forest;
 pub use model::{Card, Explanation, Model, Reason, WIDTH, feature_names};
+pub use network::{Live, Network};
 pub use row::Row;
 pub use shap::{Contribution, Shap};

@@ -1,0 +1,183 @@
+{
+  "format": "detektive-network/1",
+  "ks": [
+    8,
+    4
+  ],
+  "window_seconds": 345600,
+  "dim": 16,
+  "options": {
+    "ports": true,
+    "directional": true,
+    "edge_update": true,
+    "graph": "all"
+  },
+  "numeric": {
+    "names": [
+      "log_amount_paid",
+      "log_amount_received",
+      "log_amount_ratio",
+      "cross_currency",
+      "same_bank",
+      "self_transfer"
+    ],
+    "mean": [
+      6.304841995239258,
+      6.304841995239258,
+      0.0,
+      0.0,
+      0.030416667461395264,
+      0.0
+    ],
+    "std": [
+      1.280005931854248,
+      1.280005931854248,
+      9.999999974752427e-07,
+      9.999999974752427e-07,
+      0.1717318743467331,
+      9.999999974752427e-07
+    ]
+  },
+  "categorical": [
+    "payment_format",
+    "payment_currency",
+    "receiving_currency",
+    "hour",
+    "weekday"
+  ],
+  "vocab": {
+    "payment_format": [
+      "ACH",
+      "Bitcoin",
+      "Cash",
+      "Cheque",
+      "Credit Card",
+      "Reinvestment",
+      "Wire"
+    ],
+    "payment_currency": [
+      "Euro",
+      "Rupee",
+      "UK Pound",
+      "US Dollar",
+      "Yuan"
+    ],
+    "receiving_currency": [
+      "Euro",
+      "Rupee",
+      "UK Pound",
+      "US Dollar",
+      "Yuan"
+    ],
+    "hour": [
+      "0",
+      "1",
+      "10",
+      "11",
+      "12",
+      "13",
+      "14",
+      "15",
+      "16",
+      "17",
+      "18",
+      "19",
+      "2",
+      "20",
+      "21",
+      "22",
+      "23",
+      "3",
+      "4",
+      "5",
+      "6",
+      "7",
+      "8",
+      "9"
+    ],
+    "weekday": [
+      "1",
+      "2",
+      "4",
+      "5",
+      "6",
+      "7"
+    ]
+  },
+  "dropped": [],
+  "graph": {
+    "names": [
+      "src_out_degree",
+      "src_fan_out",
+      "src_in_degree",
+      "src_fan_in",
+      "dst_in_degree",
+      "dst_fan_in",
+      "dst_out_degree",
+      "dst_fan_out",
+      "pair_count",
+      "cycles",
+      "shortest_cycle",
+      "src_cycles",
+      "dst_cycles",
+      "ring_repeats",
+      "ring_one_format",
+      "ring_amount_ratio",
+      "scatter_gather",
+      "src_gather_scatter",
+      "dst_gather_scatter",
+      "shortest_loop",
+      "loop_paths"
+    ],
+    "mean": [
+      0.7329084873199463,
+      0.7329084873199463,
+      0.06031813845038414,
+      0.06031813845038414,
+      0.7294861674308777,
+      0.7294861674308777,
+      0.06927128881216049,
+      0.06927128881216049,
+      0.6931471824645996,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.1195678859949112,
+      0.05862870067358017,
+      0.06775079667568207,
+      0.0,
+      0.0
+    ],
+    "std": [
+      0.12597809731960297,
+      0.12597809731960297,
+      0.20006875693798065,
+      0.20006875693798065,
+      0.11935143917798996,
+      0.11935143917798996,
+      0.21230438351631165,
+      0.21230438351631165,
+      9.999999974752427e-07,
+      9.999999974752427e-07,
+      9.999999974752427e-07,
+      9.999999974752427e-07,
+      9.999999974752427e-07,
+      9.999999974752427e-07,
+      9.999999974752427e-07,
+      9.999999974752427e-07,
+      0.2618820071220398,
+      0.19287659227848053,
+      0.2062937617301941,
+      9.999999974752427e-07,
+      9.999999974752427e-07
+    ]
+  },
+  "threshold": 0.43488383293151855,
+  "about": {
+    "data": "fixture sample.csv"
+  }
+}
