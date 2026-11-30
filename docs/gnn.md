@@ -1,4 +1,4 @@
-# A graph network (weeks 13 and 14)
+# A graph network (weeks 13 to 15)
 
 Weeks 10 to 12 scored payments with boosted trees on features written by
 hand: degrees, fans, cycles, scatter-gathers. Week 13 asks whether a network
@@ -296,15 +296,124 @@ and test F1 38–41.
 - A deeper neighbourhood is not where the gains are. A third hop cost five
   times as much and did not help, so the live network can stay at two hops.
 
-## Next (weeks 15–16)
+## Week 15: the network and the trees together
 
-- **Use the network and the trees together.** Either give the trees the
-  network's score as a feature, or give the network the hand-written graph
-  features (rings, scatter-gathers, fans), which a two-hop network can only
-  partly see.
-- **The cost of running it live.** A forward pass per payment in the
-  consumer, and what it does to latency. The stream would have to keep the
-  last 8 payments in and out of every account, with their features.
-- **The laundering in no listed pattern** (40% of the test set), which no
-  model here catches. It is worth finding out what, if anything, sets it
-  apart.
+The trees read 21 hand-written graph features: rings, fans and
+scatter-gathers, counted over four days. The network reads the payments
+around each one directly, but only two hops out and 8 payments deep. Week 15
+tries the two obvious ways of putting them together.
+
+1. **Give the network the graph features** (`--graph`): either for the
+   scored payment only, or for every payment it reads.
+2. **Blend the two models' scores** (`models/blend.py`):
+   `w · logit(network) + (1 − w) · logit(trees)`. The weight `w` is chosen on
+   validation, from 0 to 1 in steps of 0.05, as the one with the highest
+   validation PR-AUC. The threshold is chosen on validation as always, and
+   seed n of the network goes with seed n of the trees.
+
+```bash
+cd ml
+# every seed's scores, from the trees and from the network
+python -m detektive_ml.models.graph_boost ../data/processed/hi_small.parquet ../graph.csv \
+    --models lgbm --features both --scores-every-seed
+python -m detektive_ml.gnn.train ../data/processed/hi_small.parquet \
+    --ports --directional --edge-update --scores-every-seed
+python -m detektive_ml.models.blend ../data/processed/hi_small.parquet \
+    --network results/scores__gnn_ports+dir+edge_k8-4__hi_small__seed{seed}.csv \
+    --trees results/scores__lgbm_both__hi_small__seed{seed}.csv
+```
+
+### Graph features in the network
+
+They were chosen as in week 14: on the watched part of validation, without
+the payment method, with seeds 0 and 1, keeping the highest mean.
+
+| Design | Watched validation PR-AUC | Seeds 0, 1 |
+| --- | --- | --- |
+| Week 14 network | 69.97 | 70.03, 69.91 |
+| + the scored payment's graph features | 72.51 | 71.99, 73.03 |
+| + every payment's graph features | **72.89** | 71.63, 74.15 |
+
+Every payment's features won and went to the full protocol. **On test they
+did not help.**
+
+| Network (HI-Small test, 3 seeds) | F1 | PR-AUC | F1 incl. tail | PR-AUC incl. tail |
+| --- | --- | --- | --- | --- |
+| Week 14 network | **55.08 ± 2.02** | **48.41 ± 2.40** | **68.69 ± 2.49** | **64.02 ± 2.06** |
+| + every payment's graph features | 50.60 ± 1.08 | 44.52 ± 1.20 | 64.62 ± 0.97 | 61.05 ± 0.59 |
+| Week 14 network, payment method left out | 39.46 ± 1.08 | 33.35 ± 0.81 | 56.96 ± 1.24 | 52.22 ± 0.81 |
+| + every payment's graph features | 41.34 ± 3.24 | 33.96 ± 3.22 | 58.25 ± 3.99 | 52.61 ± 3.61 |
+
+Without the payment method, the setting they were chosen in, the features do
+help on average: F1 rises by 1.9 and PR-AUC by 0.6, and on the whole of
+validation PR-AUC rises from 38.5 to 40.7. But the seeds spread from 36.9 to
+44.6 F1, three times as wide as before, so the gain is not established. With
+the payment method they hurt: F1 falls by 4.5 points, and validation PR-AUC
+from 52.2 to 48.8.
+
+In week 14 the design chosen without the payment method was also the best
+with it. Here it is not, so from now on a design is checked in both settings
+before it is kept.
+
+### Blending the scores
+
+| HI-Small test, 3 seeds | F1 | PR-AUC | F1 incl. tail | PR-AUC incl. tail |
+| --- | --- | --- | --- | --- |
+| LightGBM, row + graph features (21) | 43.04 ± 0.53 | 40.09 ± 0.36 | 58.79 ± 0.46 | 59.58 ± 0.31 |
+| Week 14 network | 55.08 ± 2.02 | 48.41 ± 2.40 | 68.69 ± 2.49 | 64.02 ± 2.06 |
+| **Blend: week 14 network + trees** | **58.94 ± 0.44** | **53.38 ± 0.68** | **72.24 ± 0.48** | **69.43 ± 0.45** |
+| Blend: network with graph features + trees | 56.41 ± 0.84 | 51.40 ± 0.68 | 70.31 ± 0.43 | 68.09 ± 0.39 |
+| LightGBM, payment method left out | 31.27 ± 0.59 | 28.77 ± 0.50 | 49.90 ± 0.49 | 50.06 ± 0.51 |
+| Week 14 network, payment method left out | 39.46 ± 1.08 | 33.35 ± 0.81 | 56.96 ± 1.24 | 52.22 ± 0.81 |
+| **Blend: week 14 network + trees, method left out** | **39.75 ± 0.35** | **38.18 ± 0.20** | **58.96 ± 0.26** | **58.64 ± 0.11** |
+| Blend: network with graph features + trees, method left out | 43.21 ± 2.04 | 38.51 ± 1.62 | 61.79 ± 2.31 | 59.31 ± 1.04 |
+
+**The blend is the best model so far, and the steadiest.** With the payment
+method, it adds 3.9 F1 and 5.0 PR-AUC to the network alone, and its spread
+over seeds falls from about ±2 to under ±0.7. Validation gave the network
+half the weight in every seed. Including the tail, it reaches 72.2 F1, above
+the 63–68 that Egressy et al. report with later payments in view.
+
+**Without the payment method, the blend helps PR-AUC, not F1.** PR-AUC rises
+from 33.4 to 38.2. The ranking is clearly better, but the threshold
+validation chooses is a cautious one (84% precision, 26% recall), so F1
+barely moves. The blend with the graph-feature network does a little better
+here (43.2 F1, and the higher validation PR-AUC, 47.6 against 46.3), but it
+inherits that network's spread.
+
+The two models know different things. The trees count rings and
+scatter-gathers over four days. The network sees which payments came just
+before, how much, by which method and to whom. Each catches laundering the
+other ranks low.
+
+**At a review budget** (seed 0, test period without the tail):
+
+| Alerts a day | Blend | Network alone | Trees alone |
+| --- | --- | --- | --- |
+| 25 | 100% precision, 6.6% recall | 87%, 5.7% | 97%, 6.4% |
+| 100 | **91%, 24.0%** | 83%, 21.7% | 77%, 20.3% |
+| 250 | **71%, 46.4%** | 62%, 40.9% | 55%, 36.0% |
+| 100, payment method left out | **78%, 20.6%** | 69%, 18.2% | 62%, 16.4% |
+
+At the blend's own threshold, with the method, recall by pattern is
+gather-scatter 93%, scatter-gather 90%, fan-out 96%, rings 77%, bipartite
+73%, fan-in 72% and stacks 70%. Against the network alone, rings gain the
+most (from 65%) and scatter-gathers next (from 82%); bipartite slips by two
+points. Laundering that belongs to no listed pattern is still caught 0.2% of
+the time.
+
+### What this means
+
+- Combining the two models works, and the cheap way works best: a weighted
+  sum of their logits, with the weight chosen on validation.
+- Handing the hand-written features to the network does not work as well.
+  It makes the network less steady, and worse whenever the payment method is
+  there to lean on.
+- The live engine should run both models and blend them. The network is in
+  the consumer from week 16, in shadow; blending live comes after its cost
+  is known.
+
+## Next (week 16)
+
+- **The network live.** Score it in Rust, one payment at a time, from each
+  account's recent payments, and measure what that costs next to the trees.
