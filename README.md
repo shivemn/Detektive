@@ -10,7 +10,7 @@ arrives. Every alert says which pattern it matched and why.
 The engine will be written in Rust. Models are trained in Python and served
 from Rust through ONNX.
 
-> **Status: week 14 of about 24.** What exists today is the data pipeline, the
+> **Status: week 16 of about 24.** What exists today is the data pipeline, the
 > evaluation protocol, a floor baseline, a Rust replayer that streams the data
 > in time order, a consumer service reading that stream from Redpanda,
 > Prometheus metrics with a Grafana dashboard, and the graph engine's features
@@ -19,9 +19,9 @@ from Rust through ONNX.
 > scatter-gather and gather-scatter for every payment). On top of those sit a
 > boosted-tree model trained on the features and exported to ONNX, and a Rust
 > scorer that runs it on every payment in the stream and publishes alerts.
-> Each alert says why it fired. A graph network, trained offline, now beats
-> the tree model, with or without the payment method; it is not yet in the
-> stream.
+> Each alert says why it fired. A graph network beats the tree model, and a
+> blend of the two beats both. The network also runs in Rust, in the
+> consumer, in shadow: it scores every payment but does not alert yet.
 
 ## Data
 
@@ -48,8 +48,10 @@ HI-Small, test set, mean ± std over 3 seeds, in percent.
 | LightGBM on row + graph features, payment method left out | 31.59 ± 0.62 | 28.66 ± 0.12 | 49.98 ± 0.50 | 49.93 ± 0.20 |
 | Graph network (week 13), sees only earlier payments | 53.37 ± 0.35 | 46.26 ± 1.33 | 67.32 ± 0.49 | 62.17 ± 1.09 |
 | Graph network (week 13), payment method left out | 34.47 ± 1.49 | 27.15 ± 1.20 | 50.26 ± 1.40 | 45.79 ± 0.94 |
-| Graph network (week 14), with ports, in/out weights, edge updates | **55.08 ± 2.02** | **48.41 ± 2.40** | **68.69 ± 2.49** | **64.02 ± 2.06** |
+| Graph network (week 14), with ports, in/out weights, edge updates | 55.08 ± 2.02 | 48.41 ± 2.40 | 68.69 ± 2.49 | 64.02 ± 2.06 |
 | Graph network (week 14), payment method left out | 39.46 ± 1.08 | 33.35 ± 0.81 | 56.96 ± 1.24 | 52.22 ± 0.81 |
+| Blend of the network and the trees (week 15) | **58.94 ± 0.44** | **53.38 ± 0.68** | **72.24 ± 0.48** | **69.43 ± 0.45** |
+| Blend, payment method left out | 39.75 ± 0.35 | 38.18 ± 0.20 | 58.96 ± 0.26 | 58.64 ± 0.11 |
 
 The main columns leave out the near-empty last days of the data, which are
 mostly laundering and easy to catch; including them nearly doubles every
@@ -205,8 +207,22 @@ many payments to one account from payments to many), separate weights for
 payments in and out, and updating each neighbour payment with its account's
 summary. The design was chosen on validation, without the payment method.
 Without the method the network now scores 39.5 F1 against the trees' 31.6;
-with it, 55.1. A third hop cost five times as much and did not help. Details
-and the cost of running it: [docs/gnn.md](docs/gnn.md).
+with it, 55.1. A third hop cost five times as much and did not help.
+
+Week 15 puts the network and the trees together. Feeding the trees'
+hand-written graph features into the network made it worse with the payment
+method and less steady without it. Blending the two models' scores worked:
+`w · logit(network) + (1 − w) · logit(trees)`, with `w` chosen on validation
+(it came out at one half). The blend scores 58.9 F1 and 53.4 PR-AUC, the best
+so far, with the smallest spread over seeds of any model here.
+
+Week 16 runs the network live. It is written out in Rust with no ML runtime,
+and gets PyTorch's scores to within 1.2e-6 on all 2 million validation and
+test payments. Each account's last 8 payments in and out are kept, and so is
+every payment's encoding while it is inside the window. A payment costs about
+150 µs (p99 360 µs), ten times the trees, and the history peaks at about
+720 MB on HI-Small. The consumer runs it in shadow (`--network`). Details:
+[docs/gnn.md](docs/gnn.md).
 
 ## Running it
 
@@ -250,6 +266,13 @@ python -m detektive_ml.models.export ../data/processed/hi_small.parquet ../featu
 cd .. && cargo run --release -p detektive-score -- data/raw/HI-Small_Trans.csv --model models
 cargo run --release -p detektive-score -- data/raw/HI-Small_Trans.csv --model models --explain explain.jsonl
 DETEKTIVE_MODEL=/models docker compose up -d   # the consumer scores and alerts
+
+# the graph network in Rust: save one, then score the file with it
+cd ml && python -m detektive_ml.gnn.train ../data/processed/hi_small.parquet \
+    --ports --directional --edge-update --seeds 0 --save ../models/network
+cd .. && cargo run --release -p detektive-score -- data/raw/HI-Small_Trans.csv \
+    --network models/network --warm-up 3046861 --batch 0
+DETEKTIVE_MODEL=/models DETEKTIVE_NETWORK=/models/network docker compose up -d   # network in shadow
 ```
 
 No dataset yet? `python -m detektive_ml.synthetic sample.csv` writes a small
@@ -260,7 +283,7 @@ fake file in the same format, good enough to check the pipeline runs.
 ```
 crates/    Rust: replay (the payment stream), consumer (reads it from Redpanda),
            graph (the time-windowed graph and its features), score (runs
-           the exported model)
+           the exported trees and the graph network)
 observability/  Prometheus config, Grafana provisioning and dashboard
 ml/        Python: data loading, time split, evaluation, baselines, models,
            the graph network
