@@ -244,6 +244,8 @@ An alert carries the payment, its score, the threshold and the graph facts
 behind it: pair count, fan-in and fan-out, cycles and the ring, ring repeats,
 and scatter-gather width. From week 12 it also carries the five features that
 moved its score most, in words; see [explanations.md](explanations.md).
+From week 16, with `DETEKTIVE_NETWORK` set, it also carries the graph
+network's score, which is computed in shadow; see [gnn.md](gnn.md#week-16-the-network-live).
 
 ## Known gaps
 
@@ -253,5 +255,5 @@ moved its score most, in words; see [explanations.md](explanations.md).
 - **The threshold is fixed.** It comes from validation and never moves; the
   gap above says it should be recalibrated.
 - **One model, loaded at start-up.** Swapping it means a restart. Model
-  versions, shadow scoring and rollback come with the deployment work in
-  weeks 23–24.
+  versions and rollback come with the deployment work in weeks 23–24. The
+  graph network already runs beside the trees in shadow (week 16).

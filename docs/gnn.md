@@ -1,4 +1,4 @@
-# A graph network (weeks 13 to 15)
+# A graph network (weeks 13 to 16)
 
 Weeks 10 to 12 scored payments with boosted trees on features written by
 hand: degrees, fans, cycles, scatter-gathers. Week 13 asks whether a network
@@ -413,7 +413,127 @@ the time.
   the consumer from week 16, in shadow; blending live comes after its cost
   is known.
 
-## Next (week 16)
+## Week 16: the network live
 
-- **The network live.** Score it in Rust, one payment at a time, from each
-  account's recent payments, and measure what that costs next to the trees.
+Weeks 13 to 15 scored the network in PyTorch, over the whole sorted file,
+thousands of payments at a time. A stream gets one payment at a time, and
+the scorer has to remember what it needs. Week 16 writes the network out
+in Rust (`crates/score/src/network`) and measures what that costs.
+
+### How it works
+
+- **Saving.** Training with `--save DIR` writes `network.safetensors` (every
+  weight, as f32) and `network.json`. The JSON holds everything else needed to
+  turn a payment into inputs exactly as training did: each numeric input's
+  training mean and std, each category's vocabulary, the graph features'
+  transform, the options, the neighbour counts, the window and the alert
+  threshold. The scorer refuses a file whose format or options it does not
+  know.
+- **Remembering.** For every account, the scorer keeps its last 8 payments in
+  and its last 8 out, as references. For every payment still inside the 4-day
+  window, it keeps when it happened, between whom, and its *encoding*: the
+  network's first layer applied to the payment's own features. That layer is
+  the same wherever a payment is read, and a payment is read by dozens of
+  later ones, so it is computed once, when the payment arrives. Payments are
+  stored in blocks of 4,096, and a block is dropped once its newest payment
+  has left the window.
+- **Scoring.** A new payment from U to V reads the last 8 payments in and out
+  of U and of V that are inside the window. For each distinct account at the
+  far end of those, it reads that account's last 4 each way. Then it runs the
+  same layers as PyTorch: messages, pooling, edge updates and the head. Each
+  far account is summarised once per payment, even when several of U's or V's
+  payments lead to it. Only then is the payment added to the history, so it
+  never sees itself or anything after it.
+- **No ML runtime.** The network is a handful of small dense layers,
+  embeddings and pooling. Written out directly it is under 1,200 lines,
+  tests included, and its dot products run in eight lanes that the compiler
+  turns into SIMD.
+
+```bash
+# save a network (the first seed's), then score HI-Small with it in Rust
+cd ml && python -m detektive_ml.gnn.train ../data/processed/hi_small.parquet \
+    --ports --directional --edge-update --seeds 0 --scores --save ../models/network
+cd .. && cargo run --release -p detektive-score -- data/raw/HI-Small_Trans.csv \
+    --network models/network --warm-up 3046861 --batch 0 --network-scores network.csv
+```
+
+`--warm-up` puts the training period into the history without scoring it.
+`--batch 0` adds payments to the graph one by one, as the consumer does, so
+the graph engine's time can be added to the network's.
+
+### Same scores as PyTorch
+
+- **On a small fixture.** `tests/network_parity.rs` runs a small network with
+  every option on, graph features included, over the 4,000 payments of the
+  scorer's test sample. The scores must match PyTorch's, and the largest
+  difference is 5e-8. `scripts/make_network_fixture.py` rebuilds the fixture.
+- **On all of HI-Small.** Two networks were run over the whole file: the week
+  14 design and the one with graph features. Each scored the 2,031,484
+  validation and test payments. Against PyTorch, the largest difference was
+  1.2e-6 for each, and no payment changed sides of the threshold apart from
+  the one validation payment that sits on it.
+- **In the consumer.** The end-to-end test streams the sample through Kafka
+  and checks every alert's network score against PyTorch's.
+
+Both sides work in f32. PyTorch adds up its products in a different order,
+which accounts for the last digit or so. Reading a different neighbour would
+move a score far more.
+
+### What it costs
+
+The week 14 network on HI-Small, payments added one by one, on the 2-core
+machine used throughout:
+
+| Per payment | Mean | p50 | p99 | p99.9 |
+| --- | --- | --- | --- | --- |
+| Network alone | 148 µs | 138 µs | 360 µs | 673 µs |
+| Graph engine and network | 160 µs | 145 µs | 421 µs | 1,071 µs |
+| Trees alone (week 11) | 14 µs | | 34 µs | |
+| Graph engine and trees (week 11) | 21 µs | | 63 µs | |
+
+- **About ten times the trees' cost, and still well under a millisecond.**
+  One core scores about 6,700 payments a second with the network, against
+  about 70,000 with the trees. HI-Small averages about 3 payments a second,
+  and about 7 a second over its busiest four days.
+- **Memory: about 720 MB at the peak.** That is the history at its fullest:
+  2.28 million payments inside the window, at 64 floats of encoding each,
+  plus 515,088 accounts with their last 8 payments each way. The first days
+  of HI-Small are its busiest. A bank with ten times the accounts and traffic
+  would need several GB. Storing the encodings as 16-bit floats, or the raw
+  features instead, would cut that, at some cost in time or precision.
+- **The work per payment does not grow with the graph.** It reads at most 4
+  lists of 8 payments around the two accounts and 2 lists of 4 around each
+  account at their far ends. It grows only with how busy those accounts are.
+  That is the tail at p99.9: payments between accounts with full lists, whose
+  neighbours have full lists too.
+
+### In the consumer, in shadow
+
+`--network DIR` (or `DETEKTIVE_NETWORK` in compose) makes the consumer score
+every payment with the network too. In shadow, the network raises no alerts.
+Its score and its own threshold go into every alert the trees raise
+(`"network": {"score", "threshold"}`). Its timing, the payments it scored at
+or above its threshold, and the history's size go to Prometheus:
+
+- `detektive_network_payments_total` and `detektive_network_over_threshold_total`;
+- `detektive_network_seconds`, the time per payment;
+- `detektive_network_history_payments` and `detektive_network_history_bytes`.
+
+The Grafana dashboard has a row for them. The smoke test runs the stack with
+the fixture network and checks it scored every payment.
+
+Running it in shadow first is deliberate. The network should earn its place
+in the alert decision on the stream, next to the trees, before it is given
+one. Week 15's blend is how it would get that place.
+
+## Next
+
+- **Blend live:** alert on the week 15 blend in the consumer, behind a flag,
+  with the network's share of each alert shown next to the trees' reasons.
+- **Explain the network's half of a score.** The trees have TreeSHAP; the
+  network has nothing yet. Even "which neighbour payments mattered most"
+  would help a reviewer.
+- **The laundering in no listed pattern** (40% of the test set) is still
+  caught almost never, by any model. What, if anything, sets it apart?
+- **Weeks 17–19:** the console mock-up and the storage behind it
+  (ClickHouse/Postgres, React console), and drift.
