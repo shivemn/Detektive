@@ -34,6 +34,7 @@ from detektive_ml.evaluate import (
     summarise,
 )
 from detektive_ml.gnn.data import Stream, build_stream
+from detektive_ml.gnn.export import export
 from detektive_ml.gnn.model import Options, TemporalGNN
 from detektive_ml.gnn.sampler import Batch, Sampler
 
@@ -170,6 +171,8 @@ def main() -> None:
     parser.add_argument("--scores", action="store_true", help="write the first seed's validation and test scores")
     parser.add_argument("--scores-every-seed", action="store_true",
                         help="write validation and test scores for every seed (for blending)")
+    parser.add_argument("--save", type=Path, metavar="DIR",
+                        help="save the first seed's network there for the Rust scorer")
     parser.add_argument("--out", type=Path, default=Path("results"))
     args = parser.parse_args()
     if args.threads:
@@ -225,6 +228,10 @@ def main() -> None:
         runs[seed], trimmed_runs[seed] = full, trimmed
         print(f"  F1 {trimmed.f1 * 100:.2f}, PR-AUC {trimmed.pr_auc * 100:.2f} | incl. tail F1 {full.f1 * 100:.2f}, "
               f"PR-AUC {full.pr_auc * 100:.2f} | {time.perf_counter() - started:.0f}s", flush=True)
+        if args.save and seed == args.seeds[0]:
+            export(model, s, WINDOW, full.threshold, args.save,
+                   {"data": args.data.stem, "seed": seed, "name": name, "validation_f1": full.val_f1})
+            print(f"  network saved to {args.save}", flush=True)
         if args.scores_every_seed or (args.scores and seed == args.seeds[0]):
             args.out.mkdir(parents=True, exist_ok=True)
             where = np.concatenate([val, test])

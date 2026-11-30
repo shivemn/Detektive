@@ -147,3 +147,21 @@ def test_training_learns_something(tmp_path):
 
     assert average_precision_score(s.y[test], p) > 3 * s.y[test].mean()
 
+
+def test_export_round_trip(graph_stream, tmp_path):
+    from detektive_ml.gnn.export import export, load, read_safetensors
+
+    s = graph_stream
+    model = TemporalGNN(s.cardinality, dim=16, options=Options(ports=True, directional=True, edge_update=True,
+                                                               graph="own"), graph_width=3)
+    export(model, s, 10**9, 0.5, tmp_path)
+    again = load(tmp_path, s.cardinality)
+    sampler = Sampler(s, 10**9)
+    at = np.arange(3000, 3050)
+    assert np.array_equal(predict(model, s, sampler, at), predict(again, s, sampler, at))
+    weights = read_safetensors(tmp_path / "network.safetensors")
+    assert set(weights) == set(model.state_dict())
+    import json
+
+    card = json.loads((tmp_path / "network.json").read_text())
+    assert card["graph"]["names"] == ["fan", "cycles", "ratio"] and card["vocab"]["hour"][0] == "0"

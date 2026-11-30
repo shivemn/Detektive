@@ -42,13 +42,15 @@ class Stream:
     info: dict = field(default_factory=dict)
     graph: np.ndarray | None = None  # float32 (n, graph features), if given
     graph_names: tuple[str, ...] = ()
+    inputs: dict = field(default_factory=dict)  # how raw values became inputs, for scoring elsewhere
 
     @property
     def n(self) -> int:
         return len(self.src)
 
 
-def graph_inputs(graph: pl.DataFrame, tx_ids: np.ndarray, train_end: int) -> tuple[np.ndarray, tuple[str, ...]]:
+def graph_inputs(graph: pl.DataFrame, tx_ids: np.ndarray, train_end: int,
+                 inputs: dict | None = None) -> tuple[np.ndarray, tuple[str, ...]]:
     """The graph engine's features for each payment, in stream order. They
     are counts, lengths and percentages, all at least 0, so each is taken as
     log(1 + x) and standardised with training-period statistics, like the
@@ -63,6 +65,8 @@ def graph_inputs(graph: pl.DataFrame, tx_ids: np.ndarray, train_end: int) -> tup
     mean, std = mean.astype(np.float32), std.astype(np.float32)
     x -= mean
     x /= std
+    if inputs is not None:
+        inputs["graph"] = {"names": list(names), "mean": mean.tolist(), "std": std.tolist()}
     return x, names
 
 
@@ -93,6 +97,7 @@ def build_stream(df: pl.DataFrame, drop: tuple[str, ...] = (), graph: pl.DataFra
     mean = numeric[:a].mean(axis=0)
     std = numeric[:a].std(axis=0) + 1e-6
     numeric = (numeric - mean) / std
+    inputs = {"numeric": {"names": list(NUMERIC), "mean": mean.tolist(), "std": std.tolist()}, "vocab": {}}
 
     categorical = np.zeros((n, len(CATEGORICAL)), dtype=np.int64)
     cardinality = []
@@ -101,6 +106,7 @@ def build_stream(df: pl.DataFrame, drop: tuple[str, ...] = (), graph: pl.DataFra
         seen = values.head(a).unique().sort().to_list()
         codes = {v: k + 1 for k, v in enumerate(seen)}
         cardinality.append(len(codes) + 1)
+        inputs["vocab"][c] = seen  # code k + 1 is seen[k]; 0 is anything else
         if c not in drop:
             categorical[:, j] = values.replace_strict(codes, default=0, return_dtype=pl.Int64).to_numpy()
 
@@ -112,7 +118,7 @@ def build_stream(df: pl.DataFrame, drop: tuple[str, ...] = (), graph: pl.DataFra
     if drop:
         info["dropped"] = list(drop)
     tx_ids = df["tx_id"].to_numpy()
-    g, names = graph_inputs(graph, tx_ids, a) if graph is not None else (None, ())
+    g, names = graph_inputs(graph, tx_ids, a, inputs) if graph is not None else (None, ())
     return Stream(src, dst, ts, numeric, categorical, cardinality,
                   df["is_laundering"].to_numpy().astype(np.int8), tx_ids,
-                  slice(0, a), slice(a, b), slice(b, n), tail, info, g, names)
+                  slice(0, a), slice(a, b), slice(b, n), tail, info, g, names, inputs)
