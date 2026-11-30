@@ -33,6 +33,10 @@ be switched on alone:
 - **a third hop** (a third `ks` entry): each hop-2 account is summarised from
   its own recent payments, as each hop-1 account is from hop 2.
 
+Week 15 adds the graph engine's hand-written features (rings, fans,
+scatter-gathers) as an option too: for the scored payment only ("own"), or
+for every payment the network reads ("all").
+
 With every option off and two hops, this is the week 13 network, parameter
 for parameter.
 """
@@ -46,14 +50,14 @@ from detektive_ml.gnn.data import NUMERIC
 
 
 class PaymentEncoder(nn.Module):
-    def __init__(self, cardinality: list[int], dim: int):
+    def __init__(self, cardinality: list[int], dim: int, graph: int = 0):
         super().__init__()
         sizes = [min(8, max(2, c // 2)) for c in cardinality]
         self.embed = nn.ModuleList(nn.Embedding(c, s) for c, s in zip(cardinality, sizes))
-        self.mlp = nn.Sequential(nn.Linear(len(NUMERIC) + sum(sizes), dim), nn.ReLU(), nn.Linear(dim, dim))
+        self.mlp = nn.Sequential(nn.Linear(len(NUMERIC) + graph + sum(sizes), dim), nn.ReLU(), nn.Linear(dim, dim))
 
-    def forward(self, numeric: torch.Tensor, categorical: torch.Tensor) -> torch.Tensor:
-        parts = [numeric] + [e(categorical[..., j]) for j, e in enumerate(self.embed)]
+    def forward(self, numeric: torch.Tensor, categorical: torch.Tensor, graph: torch.Tensor | None = None) -> torch.Tensor:
+        parts = [numeric] + ([graph] if graph is not None else []) + [e(categorical[..., j]) for j, e in enumerate(self.embed)]
         return self.mlp(torch.cat(parts, dim=-1))
 
 
@@ -73,11 +77,21 @@ class Options:
     ports: bool = False
     directional: bool = False
     edge_update: bool = False
+    graph: str = "none"  # the graph engine's features: "none", "own" (the scored payment's) or "all"
+
+    def __post_init__(self):
+        if self.graph not in GRAPH:
+            raise ValueError(f"graph must be one of {GRAPH}")
 
     @property
     def name(self) -> str:
         on = [n for n, v in (("ports", self.ports), ("dir", self.directional), ("edge", self.edge_update)) if v]
+        if self.graph != "none":
+            on.append(f"graph-{self.graph}")
         return "+".join(on) or "base"
+
+
+GRAPH = ("none", "own", "all")
 
 
 PORT_DIM = 4
@@ -85,16 +99,18 @@ PORT_DIM = 4
 
 class TemporalGNN(nn.Module):
     def __init__(self, cardinality: list[int], dim: int = 64, dropout: float = 0.1,
-                 ks: tuple[int, ...] = (8, 4), options: Options | None = None):
+                 ks: tuple[int, ...] = (8, 4), options: Options | None = None, graph_width: int = 0):
         super().__init__()
         options = options or Options()
+        if (options.graph != "none") != (graph_width > 0):
+            raise ValueError("graph features need graph_width, and graph_width needs graph features")
         self.ks, self.options = tuple(ks), options
         hops = len(self.ks)
         port = PORT_DIM if options.ports else 0
         pooled = 2 * dim + 1
         # Built deepest hop first, in the order week 13 built them, so the
         # default network starts from the same random weights.
-        self.encode = PaymentEncoder(cardinality, dim)
+        self.encode = PaymentEncoder(cardinality, dim, graph_width if options.graph == "all" else 0)
         msg, node = {}, {}
         for level in range(hops, 1, -1):
             # payment + age + (far end is U, far end is V) [+ port] [+ far account's summary]
@@ -104,8 +120,9 @@ class TemporalGNN(nn.Module):
         self.deep_node = nn.ModuleDict({str(k): v for k, v in node.items()})
         # hop 1: payment + age + far end is the other account [+ port] + far account's summary
         self.msg1 = self._message(dim + 1 + 1 + port + dim, dim)
+        own_graph = dim if options.graph == "own" else 0
         self.head = nn.Sequential(
-            nn.Linear(dim + 4 * pooled, 2 * dim), nn.ReLU(), nn.Dropout(dropout),
+            nn.Linear(dim + 4 * pooled + own_graph, 2 * dim), nn.ReLU(), nn.Dropout(dropout),
             nn.Linear(2 * dim, dim), nn.ReLU(), nn.Linear(dim, 1),
         )
         if options.ports:
@@ -113,6 +130,8 @@ class TemporalGNN(nn.Module):
         if options.edge_update:
             self.near = nn.Sequential(nn.Linear(pooled, dim), nn.ReLU())
             self.update = nn.Sequential(nn.Linear(2 * dim, dim), nn.ReLU())
+        if options.graph == "own":
+            self.graph = nn.Sequential(nn.Linear(graph_width, dim), nn.ReLU())
 
     def _message(self, width: int, dim: int) -> nn.Module:
         def one():
@@ -126,12 +145,14 @@ class TemporalGNN(nn.Module):
         h1_* (B, 4, k1, ...): hop 1, with age, ego flag, port and mask;
         h2_* (B, 4, k1, 2, k2, ...): hop 2, likewise; h3_* if there is a third hop."""
         o = self.options
-        own = self.encode(t["x_num"], t["x_cat"])
+        every = o.graph == "all"
+        own = self.encode(t["x_num"], t["x_cat"], t["x_graph"] if every else None)
 
         w = None  # summary of each far account of the hop above, from the hop below it
         for level in range(len(self.ks), 1, -1):
             p = f"h{level}"
-            parts = [self.encode(t[f"{p}_num"], t[f"{p}_cat"]), t[f"{p}_age"].unsqueeze(-1), t[f"{p}_ego"]]
+            parts = [self.encode(t[f"{p}_num"], t[f"{p}_cat"], t[f"{p}_graph"] if every else None),
+                     t[f"{p}_age"].unsqueeze(-1), t[f"{p}_ego"]]
             if o.ports:
                 parts.append(self.port[level - 1](t[f"{p}_port"]))
             if w is not None:
@@ -145,7 +166,8 @@ class TemporalGNN(nn.Module):
                 summary = masked_pool(msg(x), t[f"{p}_mask"], dims=(-3, -2))
             w = self.deep_node[str(level)](summary)
 
-        parts = [self.encode(t["h1_num"], t["h1_cat"]), t["h1_age"].unsqueeze(-1), t["h1_ego"].unsqueeze(-1)]
+        parts = [self.encode(t["h1_num"], t["h1_cat"], t["h1_graph"] if every else None),
+                 t["h1_age"].unsqueeze(-1), t["h1_ego"].unsqueeze(-1)]
         if o.ports:
             parts.append(self.port[0](t["h1_port"]))
         x = torch.cat(parts + [w], dim=-1)  # (B, 4, k1, width)
@@ -161,4 +183,7 @@ class TemporalGNN(nn.Module):
             m1 = m1 + self.update(torch.cat([m1, near], dim=-1))  # still never negative
         sides = masked_pool(m1, mask, dims=(-2,))  # (B, 4, pooled)
 
-        return self.head(torch.cat([own, sides.flatten(1)], dim=-1)).squeeze(-1)
+        head = [own, sides.flatten(1)]
+        if o.graph == "own":
+            head.append(self.graph(t["x_graph"]))
+        return self.head(torch.cat(head, dim=-1)).squeeze(-1)

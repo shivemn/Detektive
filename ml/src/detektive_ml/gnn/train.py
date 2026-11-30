@@ -40,14 +40,16 @@ from detektive_ml.gnn.sampler import Batch, Sampler
 WINDOW = 4 * 24 * 3600
 
 
-def tensors(s: Stream, b: Batch, window: int) -> dict[str, torch.Tensor]:
+def tensors(s: Stream, b: Batch, window: int, graph: str = "none") -> dict[str, torch.Tensor]:
     """Gather features for a sampled batch. Missing neighbours (-1) read row 0
-    and are masked out."""
+    and are masked out. `graph` says whose graph-engine features to gather."""
     t = s.ts[b.target]
     out: dict[str, torch.Tensor] = {
         "x_num": torch.from_numpy(s.numeric[b.target]),
         "x_cat": torch.from_numpy(s.categorical[b.target]),
     }
+    if graph != "none":
+        out["x_graph"] = torch.from_numpy(s.graph[b.target])
     for level, (pos, ego, port) in enumerate(zip(b.hops, b.egos, b.ports), start=1):
         p = f"h{level}"
         safe = np.maximum(pos, 0)
@@ -59,6 +61,8 @@ def tensors(s: Stream, b: Batch, window: int) -> dict[str, torch.Tensor]:
         out[f"{p}_mask"] = torch.from_numpy(pos >= 0)
         out[f"{p}_ego"] = torch.from_numpy(ego.astype(np.float32))
         out[f"{p}_port"] = torch.from_numpy(port)
+        if graph == "all":
+            out[f"{p}_graph"] = torch.from_numpy(s.graph[safe])
     return out
 
 
@@ -71,8 +75,17 @@ def predict(model: TemporalGNN, s: Stream, sampler: Sampler, positions: np.ndarr
     out = np.empty(len(positions), dtype=np.float64)
     for i in range(0, len(positions), batch):
         part = positions[i : i + batch]
-        out[i : i + batch] = torch.sigmoid(model(tensors(s, sampler.sample(part), sampler.window))).numpy()
+        t = tensors(s, sampler.sample(part), sampler.window, model.options.graph)
+        out[i : i + batch] = torch.sigmoid(model(t)).numpy()
     return out
+
+
+def graph_width(s: Stream, options: Options) -> int:
+    if options.graph == "none":
+        return 0
+    if s.graph is None:
+        raise ValueError("graph inputs asked for, but the stream has no graph features (--graph)")
+    return s.graph.shape[1]
 
 
 def watch_set(s: Stream) -> np.ndarray:
@@ -97,7 +110,8 @@ def fit(s: Stream, sampler: Sampler, seed: int, *, options: Options | None = Non
     neg = train[s.y[train] == 0]
     watch = watch_set(s)
 
-    model = TemporalGNN(s.cardinality, dim=dim, ks=sampler.ks, options=options or Options())
+    options = options or Options()
+    model = TemporalGNN(s.cardinality, dim=dim, ks=sampler.ks, options=options, graph_width=graph_width(s, options))
     opt = torch.optim.Adam(model.parameters(), lr=lr, weight_decay=1e-5)
     loss_fn = torch.nn.BCEWithLogitsLoss()
     best, best_state, waited = -1.0, None, 0
@@ -110,7 +124,7 @@ def fit(s: Stream, sampler: Sampler, seed: int, *, options: Options | None = Non
         total = 0.0
         for i in range(0, len(chosen), batch):
             part = chosen[i : i + batch]
-            logits = model(tensors(s, sampler.sample(part), sampler.window))
+            logits = model(tensors(s, sampler.sample(part), sampler.window, options.graph))
             loss = loss_fn(logits, torch.from_numpy(s.y[part].astype(np.float32)))
             opt.zero_grad()
             loss.backward()
@@ -144,6 +158,9 @@ def main() -> None:
     parser.add_argument("--ports", action="store_true", help="give neighbours port numbers")
     parser.add_argument("--directional", action="store_true", help="separate weights for payments in and out")
     parser.add_argument("--edge-update", action="store_true", help="update hop-1 payments with their near account")
+    parser.add_argument("--graph", type=Path, help="the graph engine's features (CSV from detektive-graph)")
+    parser.add_argument("--graph-inputs", choices=["own", "all"], default="own",
+                        help="give the graph features of the scored payment only, or of every payment read")
     parser.add_argument("--negatives", type=int, default=20)
     parser.add_argument("--epochs", type=int, default=15)
     parser.add_argument("--threads", type=int, default=0, help="torch threads (0: all)")
@@ -155,12 +172,18 @@ def main() -> None:
     args = parser.parse_args()
     if args.threads:
         torch.set_num_threads(args.threads)
-    options = Options(ports=args.ports, directional=args.directional, edge_update=args.edge_update)
+    options = Options(ports=args.ports, directional=args.directional, edge_update=args.edge_update,
+                      graph=args.graph_inputs if args.graph else "none")
     ks = tuple(args.ks)
 
-    s = build_stream(load(args.data), tuple(args.drop))
+    graph = None
+    if args.graph:  # counts: 32 bits are plenty, and halve the memory
+        header = pl.read_csv(args.graph, n_rows=1).columns
+        graph = pl.read_csv(args.graph, schema_overrides={c: pl.Int64 if c == "tx_id" else pl.Int32 for c in header})
+    s = build_stream(load(args.data), tuple(args.drop), graph)
     sampler = Sampler(s, WINDOW, ks=ks)
-    params = sum(p.numel() for p in TemporalGNN(s.cardinality, ks=ks, options=options).parameters())
+    params = sum(p.numel() for p in TemporalGNN(s.cardinality, ks=ks, options=options,
+                                                  graph_width=graph_width(s, options)).parameters())
     print(f"{s.n:,} payments, {s.info['accounts']:,} accounts | train {s.train.stop:,} "
           f"({int(s.y[s.train].sum()):,} laundering) | val {s.val.stop - s.val.start:,} | "
           f"test {s.test.stop - s.test.start:,} | {options.name}, hops {ks}, {params:,} parameters", flush=True)

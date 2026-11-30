@@ -40,16 +40,37 @@ class Stream:
     test: slice
     tail: np.ndarray | None  # over the test slice: in the sparse tail
     info: dict = field(default_factory=dict)
+    graph: np.ndarray | None = None  # float32 (n, graph features), if given
+    graph_names: tuple[str, ...] = ()
 
     @property
     def n(self) -> int:
         return len(self.src)
 
 
-def build_stream(df: pl.DataFrame, drop: tuple[str, ...] = ()) -> Stream:
+def graph_inputs(graph: pl.DataFrame, tx_ids: np.ndarray, train_end: int) -> tuple[np.ndarray, tuple[str, ...]]:
+    """The graph engine's features for each payment, in stream order. They
+    are counts, lengths and percentages, all at least 0, so each is taken as
+    log(1 + x) and standardised with training-period statistics, like the
+    row features."""
+    names = tuple(c for c in graph.columns if c != "tx_id")
+    order = pl.DataFrame({"tx_id": tx_ids}).join(graph, on="tx_id", how="left", maintain_order="left")
+    if order.select(pl.any_horizontal(pl.col(names).is_null()).any()).item():
+        raise ValueError("the graph features do not cover every payment")
+    x = order.select(pl.col(names).cast(pl.Float32).clip(lower_bound=0).log1p()).to_numpy()
+    del order
+    mean, std = x[:train_end].mean(axis=0, dtype=np.float64), x[:train_end].std(axis=0, dtype=np.float64) + 1e-6
+    mean, std = mean.astype(np.float32), std.astype(np.float32)
+    x -= mean
+    x /= std
+    return x, names
+
+
+def build_stream(df: pl.DataFrame, drop: tuple[str, ...] = (), graph: pl.DataFrame | None = None) -> Stream:
     """`df` as prepared by `detektive_ml.data.load`. `drop` blanks the named
     categorical columns (every payment gets the unseen code), which is how a
-    model is trained without the payment method."""
+    model is trained without the payment method. `graph` (tx_id and the graph
+    engine's features) adds those features to every payment."""
     unknown = [d for d in drop if d not in CATEGORICAL]
     if unknown:
         raise ValueError(f"can only drop categorical columns {CATEGORICAL}, not {unknown}")
@@ -90,6 +111,8 @@ def build_stream(df: pl.DataFrame, drop: tuple[str, ...] = ()) -> Stream:
     info["accounts"] = len(index)
     if drop:
         info["dropped"] = list(drop)
+    tx_ids = df["tx_id"].to_numpy()
+    g, names = graph_inputs(graph, tx_ids, a) if graph is not None else (None, ())
     return Stream(src, dst, ts, numeric, categorical, cardinality,
-                  df["is_laundering"].to_numpy().astype(np.int8), df["tx_id"].to_numpy(),
-                  slice(0, a), slice(a, b), slice(b, n), tail, info)
+                  df["is_laundering"].to_numpy().astype(np.int8), tx_ids,
+                  slice(0, a), slice(a, b), slice(b, n), tail, info, g, names)

@@ -4,7 +4,7 @@ import pytest
 torch = pytest.importorskip("torch")
 
 from detektive_ml.data import read_raw_csv  # noqa: E402
-from detektive_ml.gnn.data import build_stream  # noqa: E402
+from detektive_ml.gnn.data import build_stream, graph_inputs  # noqa: E402
 from detektive_ml.gnn.model import Options, TemporalGNN, masked_pool  # noqa: E402
 from detektive_ml.gnn.sampler import Sampler  # noqa: E402
 from detektive_ml.gnn.train import fit, predict, tensors  # noqa: E402
@@ -12,9 +12,43 @@ from detektive_ml.synthetic import write_sample  # noqa: E402
 
 
 @pytest.fixture(scope="module")
-def stream(tmp_path_factory):
+def raw(tmp_path_factory):
     path = tmp_path_factory.mktemp("gnn_model") / "s.csv"
-    return build_stream(read_raw_csv(write_sample(path, rows=6000, positive_rate=0.03, seed=2)))
+    return read_raw_csv(write_sample(path, rows=6000, positive_rate=0.03, seed=2))
+
+
+def fake_graph(df):
+    import polars as pl
+
+    rng = np.random.default_rng(5)
+    ids = df["tx_id"].to_numpy()
+    g = pl.DataFrame({"tx_id": ids, "fan": rng.integers(0, 50, len(ids)), "cycles": rng.integers(0, 3, len(ids)),
+                      "ratio": rng.integers(0, 400, len(ids))})
+    return g.sample(fraction=1.0, shuffle=True, seed=1)  # order must not matter
+
+
+@pytest.fixture(scope="module")
+def stream(raw):
+    return build_stream(raw)
+
+
+@pytest.fixture(scope="module")
+def graph_stream(raw):
+    return build_stream(raw, graph=fake_graph(raw))
+
+
+def test_graph_inputs_follow_the_stream_order(raw, graph_stream):
+    s = graph_stream
+    g = fake_graph(raw)
+    assert s.graph.shape == (s.n, 3) and s.graph_names == ("fan", "cycles", "ratio")
+    # the same transform by hand, row by row in stream order
+    by_id = {r[0]: r[1:] for r in g.iter_rows()}
+    x = np.log1p(np.array([by_id[i] for i in s.tx_ids], dtype=np.float64))
+    train = x[: s.train.stop]
+    expected = (x - train.mean(axis=0)) / (train.std(axis=0) + 1e-6)
+    assert np.allclose(s.graph, expected, atol=1e-5)
+    with pytest.raises(ValueError, match="cover every payment"):
+        graph_inputs(g.head(10), s.tx_ids, s.train.stop)
 
 
 def test_masked_pool_ignores_masked_entries():
@@ -54,6 +88,32 @@ def test_every_variant_scores(stream, options, ks):
     assert out.shape == (3,) and torch.isfinite(out).all()
 
 
+@pytest.mark.parametrize("graph", ["own", "all"])
+def test_graph_features_reach_the_score(graph_stream, graph):
+    s = graph_stream
+    options = Options(ports=True, directional=True, edge_update=True, graph=graph)
+    model = TemporalGNN(s.cardinality, dim=16, options=options, graph_width=3)
+    sampler = Sampler(s, 10**9)
+    at = np.array([4000])
+    before = predict(model, s, sampler, at)
+    import dataclasses
+
+    changed = s.graph.copy()
+    if graph == "own":
+        changed[at] += 3.0
+    else:  # a neighbour's features only
+        near = sampler.sample(at).hops[0][0]
+        changed[near[near >= 0][0]] += 3.0
+    assert predict(model, dataclasses.replace(s, graph=changed), sampler, at) != pytest.approx(before)
+
+
+def test_graph_options_need_graph_features(stream):
+    with pytest.raises(ValueError):
+        TemporalGNN(stream.cardinality, options=Options(graph="own"))
+    with pytest.raises(ValueError):
+        Options(graph="some")
+
+
 @pytest.mark.parametrize("ks,options", [((8, 4), Options()), ((4, 3, 2), EVERYTHING)], ids=["week13", "everything"])
 def test_later_payments_do_not_change_a_score(stream, ks, options):
     # the scored payment's neighbourhood is fixed by what came before it, so
@@ -86,3 +146,4 @@ def test_training_learns_something(tmp_path):
     from sklearn.metrics import average_precision_score
 
     assert average_precision_score(s.y[test], p) > 3 * s.y[test].mean()
+
