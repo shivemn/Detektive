@@ -9,11 +9,12 @@ use clap::Parser;
 use detektive_graph::{Engine, EngineConfig, Observation, Payment};
 use detektive_replay::load;
 use detektive_replay::model::Transaction;
-use detektive_score::{Model, Row, WIDTH};
+use detektive_score::{Live, Model, Row, WIDTH};
 
-/// Run an IBM AML transactions file through the graph engine and the model,
+/// Run an IBM AML transactions file through the graph engine and the models,
 /// in time order, and report how many payments would alert and how long
-/// scoring takes. Optionally write every payment's score.
+/// scoring takes. Optionally write every payment's score. The tree model
+/// (--model), the graph network (--network) or both can be run.
 #[derive(Parser)]
 #[command(version)]
 struct Args {
@@ -22,11 +23,24 @@ struct Args {
 
     /// Directory holding model.onnx and model.json
     #[arg(long)]
-    model: PathBuf,
+    model: Option<PathBuf>,
 
     /// Write tx_id and score of every payment to this CSV
     #[arg(long)]
     scores: Option<PathBuf>,
+
+    /// Directory holding network.safetensors and network.json
+    #[arg(long)]
+    network: Option<PathBuf>,
+
+    /// Write tx_id and network score of every payment scored to this CSV
+    #[arg(long)]
+    network_scores: Option<PathBuf>,
+
+    /// With --network, remember the first N payments without scoring them
+    /// (they still enter the history), e.g. the training period
+    #[arg(long, default_value_t = 0)]
+    warm_up: usize,
 
     /// Window length, in hours of event time
     #[arg(long, default_value_t = 96.0)]
@@ -54,13 +68,31 @@ struct Args {
 
 fn main() -> Result<()> {
     let args = Args::parse();
-    let model = Model::load(&args.model)?;
-    eprintln!(
-        "model: {} trees, {} nodes, alert threshold {:.4}",
-        model.forest().trees(),
-        model.forest().nodes(),
-        model.threshold()
+    anyhow::ensure!(
+        args.model.is_some() || args.network.is_some(),
+        "give --model, --network or both"
     );
+    let model = args.model.as_deref().map(Model::load).transpose()?;
+    if let Some(model) = &model {
+        eprintln!(
+            "model: {} trees, {} nodes, alert threshold {:.4}",
+            model.forest().trees(),
+            model.forest().nodes(),
+            model.threshold()
+        );
+    }
+    let mut live = args.network.as_deref().map(Live::load).transpose()?;
+    if let Some(live) = &live {
+        let card = live.network.card();
+        eprintln!(
+            "network: {} wide, neighbours {:?}, window {} h, graph inputs {}, alert threshold {:.4}",
+            card.dim,
+            card.ks,
+            card.window_seconds / 3600,
+            card.options.graph,
+            live.network.threshold()
+        );
+    }
 
     let data = load::load_csv(&args.input)?;
     let take = args
@@ -80,10 +112,21 @@ fn main() -> Result<()> {
         None => None,
     };
 
+    let mut network_out = match &args.network_scores {
+        Some(path) => {
+            let file =
+                File::create(path).with_context(|| format!("creating {}", path.display()))?;
+            let mut w = BufWriter::new(file);
+            writeln!(w, "tx_id,score")?;
+            Some(w)
+        }
+        None => None,
+    };
+
     let mut explained = match &args.explain {
         Some(path) => {
             anyhow::ensure!(
-                model.explains(),
+                model.as_ref().is_some_and(Model::explains),
                 "no cover.json next to the model, so it cannot explain scores"
             );
             let file =
@@ -93,7 +136,10 @@ fn main() -> Result<()> {
         None => None,
     };
     let mut explain_timings: Vec<u32> = Vec::new();
-    let names: Vec<String> = model.feature_order().to_vec();
+    let names: Vec<String> = model
+        .as_ref()
+        .map(|m| m.feature_order().to_vec())
+        .unwrap_or_default();
     let window_words = match args.window_hours {
         h if h % 24.0 == 0.0 => format!("{} days", h / 24.0),
         h => format!("{h} hours"),
@@ -119,6 +165,12 @@ fn main() -> Result<()> {
     let mut whole: Vec<u32> = Vec::with_capacity(if args.batch == 0 { take } else { 0 });
     let nanos = |d: std::time::Duration| d.as_nanos().min(u128::from(u32::MAX)) as u32;
     let mut alerts = 0u64;
+    let mut network_timings: Vec<u32> = Vec::new();
+    let mut network_whole: Vec<u32> = Vec::new();
+    let mut network_alerts = 0u64;
+    // the most the network's history held at any point: (payments, bytes)
+    let mut network_peak = (0usize, 0usize);
+    let mut position = 0usize;
     let started = Instant::now();
     for group in rows.chunks(args.batch.max(1)) {
         let mut graph_took = Vec::new();
@@ -141,6 +193,33 @@ fn main() -> Result<()> {
             // in time order nothing is ever too late
             let Some(obs) = obs else { continue };
             let row = Row::from(t);
+            position += 1;
+            if let Some(live) = live.as_mut() {
+                if position.is_multiple_of(1024) {
+                    let h = &live.history;
+                    network_peak = network_peak.max((h.stored(), h.bytes()));
+                }
+                if position <= args.warm_up {
+                    live.remember(&row, Some(&obs.features));
+                } else {
+                    let clock = Instant::now();
+                    let p = live.score(&row, Some(&obs.features));
+                    let took = clock.elapsed();
+                    network_timings.push(nanos(took));
+                    if let Some(g) = graph_took.get(k) {
+                        network_whole.push(nanos(*g + took));
+                    }
+                    if p >= live.network.threshold() {
+                        network_alerts += 1;
+                    }
+                    if let Some(w) = network_out.as_mut() {
+                        writeln!(w, "{},{p}", t.tx_id)?;
+                    }
+                }
+            }
+            let Some(model) = model.as_ref() else {
+                continue;
+            };
             let clock = Instant::now();
             let score = model.score(&row, &obs.features);
             let took = clock.elapsed();
@@ -192,13 +271,29 @@ fn main() -> Result<()> {
     if let Some(mut w) = out {
         w.flush()?;
     }
+    if let Some(mut w) = network_out {
+        w.flush()?;
+    }
     let elapsed = started.elapsed().as_secs_f64();
 
-    eprintln!(
-        "{} payments scored in {elapsed:.1}s, graph included ({:.0}/s)",
-        timings.len(),
-        timings.len() as f64 / elapsed
-    );
+    eprintln!("{position} payments through the graph engine in {elapsed:.1}s");
+    if let Some(live) = &live {
+        let h = &live.history;
+        eprintln!(
+            "network: {} payments scored, {} alerts at its threshold; history held at most {} \
+             payments, {:.0} MB ({} accounts)",
+            network_timings.len(),
+            network_alerts,
+            network_peak.0.max(h.stored()),
+            network_peak.1.max(h.bytes()) as f64 / 1e6,
+            h.accounts()
+        );
+        report("network alone", &mut network_timings);
+        report("graph and network", &mut network_whole);
+    }
+    if model.is_none() {
+        return Ok(());
+    }
     report("model alone", &mut timings);
     if !explain_timings.is_empty() {
         report("explaining one payment", &mut explain_timings);
