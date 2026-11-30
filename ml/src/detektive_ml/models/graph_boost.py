@@ -202,10 +202,12 @@ def fit_lgbm(m: Matrix, seed: int, weight: float):
 
 
 def run(
-    m: Matrix, model: str, seeds: tuple[int, ...], class_weight: bool = False, scores: Path | None = None
+    m: Matrix, model: str, seeds: tuple[int, ...], class_weight: bool = False, scores: Path | None = None,
+    every_seed: bool = False,
 ) -> tuple[dict[int, Scores], dict[int, Scores], dict]:
     """Train and score one model per seed. With `scores`, the first seed's
-    score for every row is written there (tx_id,score)."""
+    score for every row is written there (tx_id,score); with `every_seed`
+    too, every seed's, each to its own file (`..._seed<n>.csv`)."""
     fit = {"xgb": fit_xgb, "lgbm": fit_lgbm}[model]
     y_train, y_val, y_test = m.y[m.train], m.y[m.val], m.y[m.test]
     pos = max(int(y_train.sum()), 1)
@@ -227,14 +229,15 @@ def run(
         print(f"{line}, trees {trees}, {time.perf_counter() - started:.0f}s", flush=True)
         for k, v in gain.items():
             gains[k] = gains.get(k, 0.0) + v / len(seeds)
-        if scores is not None and seed == seeds[0]:
+        if scores is not None and (every_seed or seed == seeds[0]):
             if m.tx_ids is None:
                 raise ValueError("this matrix does not know its tx_ids, so its scores cannot be written")
-            scores.parent.mkdir(parents=True, exist_ok=True)
+            path = scores.with_name(f"{scores.stem}__seed{seed}{scores.suffix}") if every_seed else scores
+            path.parent.mkdir(parents=True, exist_ok=True)
             everything = slice(0, len(m.y))
             order = np.argsort(m.tx_ids, kind="stable")
-            pl.DataFrame({"tx_id": m.tx_ids[order], "score": predict(everything)[order]}).write_csv(scores)
-            print(f"  scores of seed {seed} written to {scores}", flush=True)
+            pl.DataFrame({"tx_id": m.tx_ids[order], "score": predict(everything)[order]}).write_csv(path)
+            print(f"  scores of seed {seed} written to {path}", flush=True)
     return runs, trimmed_runs, gains
 
 
@@ -251,6 +254,8 @@ def main() -> None:
                         help="train and test on payments of this format only (e.g. ACH)")
     parser.add_argument("--scores", action="store_true",
                         help="write the first seed's score for every payment next to the results")
+    parser.add_argument("--scores-every-seed", action="store_true",
+                        help="write every seed's scores, each to its own file (for blending)")
     parser.add_argument("--out", type=Path, default=Path("results"))
     args = parser.parse_args()
 
@@ -267,8 +272,9 @@ def main() -> None:
             name = f"{model}_{which}" + ("_weighted" if args.class_weight else "")
             name += "".join(f"_no-{d}" for d in args.drop)
             name += f"_only-{args.only_format}" if args.only_format else ""
-            scores = args.out / f"scores__{name}__{args.data.stem}.csv" if args.scores else None
-            runs, trimmed, gains = run(m, model, tuple(args.seeds), args.class_weight, scores)
+            wanted = args.scores or args.scores_every_seed
+            scores = args.out / f"scores__{name}__{args.data.stem}.csv" if wanted else None
+            runs, trimmed, gains = run(m, model, tuple(args.seeds), args.class_weight, scores, args.scores_every_seed)
             top = sorted(gains.items(), key=lambda kv: -kv[1])
             path = save(
                 name, args.data.stem, runs, m.info, args.out,

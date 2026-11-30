@@ -168,6 +168,8 @@ def main() -> None:
                         help="train and report the watched part of validation only, to choose a design; "
                              "never reads test")
     parser.add_argument("--scores", action="store_true", help="write the first seed's validation and test scores")
+    parser.add_argument("--scores-every-seed", action="store_true",
+                        help="write validation and test scores for every seed (for blending)")
     parser.add_argument("--out", type=Path, default=Path("results"))
     args = parser.parse_args()
     if args.threads:
@@ -223,10 +225,11 @@ def main() -> None:
         runs[seed], trimmed_runs[seed] = full, trimmed
         print(f"  F1 {trimmed.f1 * 100:.2f}, PR-AUC {trimmed.pr_auc * 100:.2f} | incl. tail F1 {full.f1 * 100:.2f}, "
               f"PR-AUC {full.pr_auc * 100:.2f} | {time.perf_counter() - started:.0f}s", flush=True)
-        if args.scores and seed == args.seeds[0]:
+        if args.scores_every_seed or (args.scores and seed == args.seeds[0]):
             args.out.mkdir(parents=True, exist_ok=True)
             where = np.concatenate([val, test])
-            path = args.out / f"scores__{name}__{args.data.stem}.csv"
+            suffix = f"__seed{seed}" if args.scores_every_seed else ""
+            path = args.out / f"scores__{name}__{args.data.stem}{suffix}.csv"
             pl.DataFrame({"tx_id": s.tx_ids[where], "score": np.concatenate([p_val, p_test])}).sort("tx_id").write_csv(path)
             print(f"  scores written to {path}", flush=True)
 
