@@ -13,6 +13,34 @@ env:
 jobs:
   check:
     runs-on: ubuntu-latest
+    # the store and API tests run against real databases
+    services:
+      clickhouse:
+        image: clickhouse/clickhouse-server:25.8
+        env:
+          CLICKHOUSE_USER: detektive
+          CLICKHOUSE_PASSWORD: detektive
+          CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+        ports: ["8123:8123"]
+        options: >-
+          --ulimit nofile=262144:262144
+          --health-cmd "wget -qO- http://localhost:8123/ping"
+          --health-interval 5s --health-retries 20
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: detektive
+          POSTGRES_PASSWORD: detektive
+          POSTGRES_DB: detektive
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U detektive"
+          --health-interval 5s --health-retries 20
+    env:
+      DETEKTIVE_TEST_CLICKHOUSE: http://localhost:8123
+      DETEKTIVE_TEST_CLICKHOUSE_USER: detektive
+      DETEKTIVE_TEST_CLICKHOUSE_PASSWORD: detektive
+      DETEKTIVE_TEST_POSTGRES: postgresql://detektive:detektive@localhost:5432/detektive
     steps:
       - uses: actions/checkout@v4
       # librdkafka is compiled from source for the Kafka parts
