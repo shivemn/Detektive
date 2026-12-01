@@ -10,7 +10,7 @@ arrives. Every alert says which pattern it matched and why.
 The engine will be written in Rust. Models are trained in Python and served
 from Rust through ONNX.
 
-> **Status: week 16 of about 24.** What exists today is the data pipeline, the
+> **Status: week 18 of about 24.** What exists today is the data pipeline, the
 > evaluation protocol, a floor baseline, a Rust replayer that streams the data
 > in time order, a consumer service reading that stream from Redpanda,
 > Prometheus metrics with a Grafana dashboard, and the graph engine's features
@@ -22,6 +22,8 @@ from Rust through ONNX.
 > Each alert says why it fired. A graph network beats the tree model, and a
 > blend of the two beats both. The network also runs in Rust, in the
 > consumer, in shadow: it scores every payment but does not alert yet.
+> Payments and alerts are kept in ClickHouse, cases and verdicts in Postgres,
+> and an analyst console takes an alert from the queue to a verdict.
 
 ## Data
 
@@ -224,10 +226,39 @@ every payment's encoding while it is inside the window. A payment costs about
 720 MB on HI-Small. The consumer runs it in shadow (`--network`). Details:
 [docs/gnn.md](docs/gnn.md).
 
+## The analyst console
+
+An alert is only useful if someone can act on it. The console puts the
+alert queue, the payments around the selected alert and the decision on one
+screen:
+
+- **Queue.** Highest score first. Each score is shown with a word beside it,
+  so risk is never colour alone, and new alerts arrive live.
+- **The payments around the alert,** drawn with money moving left to right.
+  The pattern (a ring, a scatter-gather, a fan) is drawn in its colour and
+  everything else faded.
+- **Why it fired,** in words. Hovering a reason lights up the payments it is
+  about.
+- **Decision:** genuine, false alarm or needs more, with a note. J and K move
+  through the queue; G, F and N decide.
+
+Amounts are in rupees first, grouped in lakhs and crores, with the original
+currency beside them. Times are in IST. `npm run build:demo` builds a
+clickable version that runs on recorded alerts with no stack behind it.
+
+Behind it, `detektive-store` reads the payment and alert topics into
+ClickHouse, committing offsets only after each batch is written.
+`detektive-api` (Rust, axum) serves the console from ClickHouse, and keeps
+cases and every verdict, with who gave it and when, in Postgres. All of
+HI-Small loads in 15 seconds. The queue answers in under 10 ms, and the
+payments around an alert in about 200 ms. Details:
+[docs/console.md](docs/console.md) and [docs/storage.md](docs/storage.md).
+
 ## Running it
 
-Python needs 3.10+; Rust needs a stable toolchain (`rustup`). The Redpanda
-parts need Docker and, on Windows, WSL (see [docs/streaming.md](docs/streaming.md)).
+Python needs 3.10+; Rust needs a stable toolchain (`rustup`); the console needs
+Node 22. The Redpanda parts need Docker and, on Windows, WSL (see
+[docs/streaming.md](docs/streaming.md)).
 
 ```bash
 cd ml
@@ -273,6 +304,14 @@ cd ml && python -m detektive_ml.gnn.train ../data/processed/hi_small.parquet \
 cd .. && cargo run --release -p detektive-score -- data/raw/HI-Small_Trans.csv \
     --network models/network --warm-up 3046861 --batch 0
 DETEKTIVE_MODEL=/models DETEKTIVE_NETWORK=/models/network docker compose up -d   # network in shadow
+
+# the console: alerts for a whole file, into ClickHouse, then the API
+cargo run --release -p detektive-score -- data/raw/HI-Small_Trans.csv --model models \
+    --network models/network --warm-up 3046861 --alerts alerts.jsonl
+cargo run --release -p detektive-store -- load --payments data/raw/HI-Small_Trans.csv --alerts alerts.jsonl
+(cd console && npm install && npm run build)
+cargo run --release -p detektive-api -- --console console/dist   # http://localhost:8090
+# or the whole stack, which runs the store and the console itself: http://localhost:8090
 ```
 
 No dataset yet? `python -m detektive_ml.synthetic sample.csv` writes a small
@@ -283,7 +322,9 @@ fake file in the same format, good enough to check the pipeline runs.
 ```
 crates/    Rust: replay (the payment stream), consumer (reads it from Redpanda),
            graph (the time-windowed graph and its features), score (runs
-           the exported trees and the graph network)
+           the exported trees and the graph network), store (payments and
+           alerts into ClickHouse), api (serves the console)
+console/   TypeScript: the analyst console (React)
 observability/  Prometheus config, Grafana provisioning and dashboard
 ml/        Python: data loading, time split, evaluation, baselines, models,
            the graph network
