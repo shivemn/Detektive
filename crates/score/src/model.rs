@@ -17,6 +17,7 @@ use detektive_graph::Features;
 use detektive_replay::model::{Currency, PaymentFormat};
 use serde::Deserialize;
 
+use crate::drift;
 use crate::forest::Forest;
 use crate::onnx;
 use crate::reasons;
@@ -49,6 +50,8 @@ pub struct Model {
     positions: Vec<usize>,
     /// Present when the export wrote `cover.json` next to the model.
     shap: Option<Shap>,
+    /// Present when the export wrote `drift.json` next to the model.
+    drift: Option<drift::Reference>,
 }
 
 /// One reason behind a score: a feature, what it was for this payment, and how
@@ -104,6 +107,10 @@ impl Model {
             let shap = Shap::new(&trees.nodes, &trees.roots, &cover.cover, width, trees.base)
                 .with_context(|| format!("matching {} to the trees", path.display()))?;
             model.shap = Some(shap);
+        }
+        if let Some(r) = drift::Reference::load(dir)? {
+            r.check_features(&model.card.features)?;
+            model.drift = Some(r);
         }
         Ok(model)
     }
@@ -168,7 +175,14 @@ impl Model {
             card,
             positions,
             shap: None,
+            drift: None,
         })
+    }
+
+    /// What the validation period looked like, to watch for drift, when the
+    /// export wrote `drift.json`.
+    pub fn drift_reference(&self) -> Option<&drift::Reference> {
+        self.drift.as_ref()
     }
 
     /// Whether this model can explain its scores.
@@ -245,8 +259,15 @@ impl Model {
         x
     }
 
-    fn inputs<'a>(&self, x: &'a [f32; WIDTH]) -> &'a [f32] {
+    /// The model's inputs out of `features`: the first `width()` values.
+    pub fn inputs<'a>(&self, x: &'a [f32; WIDTH]) -> &'a [f32] {
         &x[..self.positions.len()]
+    }
+
+    /// The score from features already computed (`features`), so a caller
+    /// that needs both computes them once.
+    pub fn score_features(&self, x: &[f32; WIDTH]) -> f64 {
+        self.forest.score(self.inputs(x))
     }
 
     /// Probability that the payment is laundering, as the model sees it.

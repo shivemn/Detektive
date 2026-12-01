@@ -15,6 +15,7 @@
 //! each account's recent payments. See docs/gnn.md.
 
 pub mod alert;
+pub mod drift;
 pub mod forest;
 pub mod model;
 pub mod network;

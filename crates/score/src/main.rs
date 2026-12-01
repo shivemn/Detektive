@@ -10,6 +10,7 @@ use detektive_graph::{Engine, EngineConfig, Observation, Payment};
 use detektive_replay::event::{Event, EventOptions};
 use detektive_replay::load;
 use detektive_replay::model::Transaction;
+use detektive_score::drift::Monitor;
 use detektive_score::{Live, Model, Row, WIDTH, alert};
 
 /// Run an IBM AML transactions file through the graph engine and the models,
@@ -48,6 +49,11 @@ struct Args {
     /// JSON object per line, in the consumer's alert format
     #[arg(long)]
     alerts: Option<PathBuf>,
+
+    /// Print drift (PSI, KS) over the last this many scored payments, every
+    /// time that many more have been scored (needs drift.json with the model)
+    #[arg(long)]
+    drift_every: Option<usize>,
 
     /// Window length, in hours of event time
     #[arg(long, default_value_t = 96.0)]
@@ -129,6 +135,15 @@ fn main() -> Result<()> {
         None => None,
     };
     let mut alerts_written = 0u64;
+    let mut drift = match (args.drift_every, model.as_ref()) {
+        (Some(n), Some(m)) => {
+            let r = m
+                .drift_reference()
+                .context("--drift-every needs drift.json next to the model")?;
+            Some(Monitor::new(r.clone(), n.max(1)))
+        }
+        _ => None,
+    };
 
     let mut network_out = match &args.network_scores {
         Some(path) => {
@@ -241,8 +256,23 @@ fn main() -> Result<()> {
                 continue;
             };
             let clock = Instant::now();
-            let score = model.score(&row, &obs.features);
+            let x = model.features(&row, &obs.features);
+            let score = model.score_features(&x);
             let took = clock.elapsed();
+            if let Some(d) = drift.as_mut() {
+                d.observe(model.inputs(&x), score);
+                if d.filled() == d.window() && (seen + 1).is_multiple_of(d.window()) {
+                    let r = d.drift();
+                    let (worst, psi) = r.worst().unwrap_or(("-", 0.0));
+                    eprintln!(
+                        "drift at {}: score PSI {:.3}, KS {:.3}; worst {worst} {psi:.2}; {} features over 0.25",
+                        detektive_replay::india::ist_label(t.ts),
+                        r.score_psi,
+                        r.score_ks,
+                        r.features.iter().filter(|f| !f.2 && f.1 > 0.25).count()
+                    );
+                }
+            }
             timings.push(nanos(took));
             if let Some(g) = graph_took.get(k) {
                 whole.push(nanos(*g + took));
