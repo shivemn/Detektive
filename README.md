@@ -10,7 +10,7 @@ arrives. Every alert says which pattern it matched and why.
 The engine will be written in Rust. Models are trained in Python and served
 from Rust through ONNX.
 
-> **Status: week 18 of about 24.** What exists today is the data pipeline, the
+> **Status: week 19 of about 24.** What exists today is the data pipeline, the
 > evaluation protocol, a floor baseline, a Rust replayer that streams the data
 > in time order, a consumer service reading that stream from Redpanda,
 > Prometheus metrics with a Grafana dashboard, and the graph engine's features
@@ -23,7 +23,9 @@ from Rust through ONNX.
 > blend of the two beats both. The network also runs in Rust, in the
 > consumer, in shadow: it scores every payment but does not alert yet.
 > Payments and alerts are kept in ClickHouse, cases and verdicts in Postgres,
-> and an analyst console takes an alert from the queue to a verdict.
+> and an analyst console takes an alert from the queue to a verdict. The
+> stream is watched for drift against the validation period, every service
+> has objectives with burn-rate alerts, and each part has been load tested.
 
 ## Data
 
@@ -250,9 +252,30 @@ Behind it, `detektive-store` reads the payment and alert topics into
 ClickHouse, committing offsets only after each batch is written.
 `detektive-api` (Rust, axum) serves the console from ClickHouse, and keeps
 cases and every verdict, with who gave it and when, in Postgres. All of
-HI-Small loads in 15 seconds. The queue answers in under 10 ms, and the
-payments around an alert in about 200 ms. Details:
+HI-Small loads in about 20 seconds. The queue answers in under 10 ms, an
+account in 25 ms and the payments around an alert in about 50 ms. Details:
 [docs/console.md](docs/console.md) and [docs/storage.md](docs/storage.md).
+
+## Keeping it honest in production
+
+- **Drift.** The model export saves the validation period's distribution of
+  every feature and of the score. The consumer compares the last 100,000
+  payments with it (PSI per feature, PSI and KS for the score) and exports
+  the numbers; Rust and Python agree to 10⁻⁹ on the same payments. On
+  HI-Small the score stays stable through the full test days (PSI 0.07 to
+  0.18), while one graph feature, how often a pair has paid each other, moves
+  even between validation days. [docs/drift.md](docs/drift.md)
+- **Objectives and alerts.** Five objectives (handling time, producer to
+  scored, Kafka to ClickHouse, API latency, API errors), each with page and
+  ticket burn-rate alerts over two windows, plus alerts for a stopped
+  consumer, a store that is not writing, dead letters and drift. promtool
+  tests check that they fire when they should and stay quiet when they should.
+- **Load tests.** The consumer handles about 29,000 payments a second with
+  the trees, the graph network and drift on, 99% of them in under 250 µs.
+  The store writes about 26,000 a second into ClickHouse. The first API load
+  test topped out at 10 requests a second with timeouts; it found the
+  account and graph queries scanning the window, and an index by account
+  took it to 55 with none. [docs/slo.md](docs/slo.md)
 
 ## Running it
 
@@ -312,6 +335,12 @@ cargo run --release -p detektive-store -- load --payments data/raw/HI-Small_Tran
 (cd console && npm install && npm run build)
 cargo run --release -p detektive-api -- --console console/dist   # http://localhost:8090
 # or the whole stack, which runs the store and the console itself: http://localhost:8090
+
+# drift, day by day, against the validation period
+cd ml && python -m detektive_ml.models.drift report ../data/processed/hi_small.parquet ../features.csv ../models
+cd .. && cargo run --release -p detektive-score -- data/raw/HI-Small_Trans.csv --model models --drift-every 250000
+# simulated analysts against a running API
+python scripts/load_api.py --analysts 1,4,16 --seconds 30
 ```
 
 No dataset yet? `python -m detektive_ml.synthetic sample.csv` writes a small
@@ -325,7 +354,8 @@ crates/    Rust: replay (the payment stream), consumer (reads it from Redpanda),
            the exported trees and the graph network), store (payments and
            alerts into ClickHouse), api (serves the console)
 console/   TypeScript: the analyst console (React)
-observability/  Prometheus config, Grafana provisioning and dashboard
+observability/  Prometheus config and alert rules (with promtool tests),
+           Grafana provisioning and dashboards
 ml/        Python: data loading, time split, evaluation, baselines, models,
            the graph network
 docs/      design notes and the evaluation protocol
