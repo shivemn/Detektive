@@ -79,6 +79,30 @@ pub const TABLES: [&str; 2] = [
     ORDER BY tx_id",
 ];
 
+/// Payments by account. `payments` is ordered by time, which suits the queue
+/// and the overview but leaves "this account's payments" scanning the whole
+/// window. Each payment is written here twice, once under its sender
+/// (`sent` = 1) and once under its receiver (`sent` = 0), ordered by account,
+/// so those lookups read a few granules instead. Two materialized views fill
+/// it on every insert into `payments`; nothing writes to it directly.
+///
+/// Reads need no `FINAL`: a repeated row only repeats a `(ts, tx_id)` in a
+/// set, which changes nothing.
+pub const ACCOUNT_INDEX: [&str; 3] = [
+    "CREATE TABLE IF NOT EXISTS account_payments (
+        account UInt32,
+        ts DateTime('UTC'),
+        tx_id UInt32,
+        counterparty UInt32,
+        sent UInt8
+    ) ENGINE = ReplacingMergeTree
+    ORDER BY (account, ts, tx_id, sent)",
+    "CREATE MATERIALIZED VIEW IF NOT EXISTS account_payments_sent TO account_payments AS
+        SELECT src AS account, ts, tx_id, dst AS counterparty, toUInt8(1) AS sent FROM payments",
+    "CREATE MATERIALIZED VIEW IF NOT EXISTS account_payments_received TO account_payments AS
+        SELECT dst AS account, ts, tx_id, src AS counterparty, toUInt8(0) AS sent FROM payments",
+];
+
 /// Create the database and tables if they are missing.
 pub async fn ensure_schema(ch: &ClickHouse) -> Result<()> {
     ch.server()
@@ -98,6 +122,29 @@ pub async fn ensure_schema(ch: &ClickHouse) -> Result<()> {
             .execute()
             .await
             .context("creating a table")?;
+    }
+    for sql in ACCOUNT_INDEX {
+        client
+            .query(sql)
+            .execute()
+            .await
+            .context("creating the account index")?;
+    }
+    // payments stored before the views existed: index them once
+    let indexed = client
+        .query("SELECT count() FROM account_payments")
+        .fetch_one::<u64>()
+        .await?;
+    if indexed == 0 {
+        client
+            .query(
+                "INSERT INTO account_payments
+                 SELECT account, ts, tx_id, counterparty, sent FROM payments
+                 ARRAY JOIN [src, dst] AS account, [dst, src] AS counterparty, [1, 0] AS sent",
+            )
+            .execute()
+            .await
+            .context("indexing stored payments by account")?;
     }
     Ok(())
 }

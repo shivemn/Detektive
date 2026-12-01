@@ -226,6 +226,25 @@ pub async fn latest_stored_ms(ch: &Client) -> Result<i64> {
         .await?)
 }
 
+/// The `(ts, tx_id)` of every payment with an end in the bound accounts
+/// inside the bound window, from the account index (see the store's
+/// `ACCOUNT_INDEX`). Filtering `payments` on that tuple uses its sort key.
+const TOUCHING: &str = "(ts, tx_id) IN (
+    SELECT ts, tx_id FROM account_payments
+    WHERE account IN ? AND ts BETWEEN toDateTime(?, 'UTC') AND toDateTime(?, 'UTC'))";
+
+/// When the account last paid or was paid, if ever.
+pub async fn last_payment(ch: &Client, account: u32) -> Result<Option<u32>> {
+    Ok(ch
+        .query(
+            "SELECT toUInt32(max(ts)) FROM account_payments WHERE account = ?
+             HAVING count() > 0",
+        )
+        .bind(account)
+        .fetch_optional::<u32>()
+        .await?)
+}
+
 /// Payments with either end in `accounts`, between `from` and `to`
 /// (inclusive), newest first.
 pub async fn payments_touching(
@@ -236,16 +255,13 @@ pub async fn payments_touching(
     limit: u64,
 ) -> Result<Vec<Payment>> {
     Ok(ch
-        .query(
-            "SELECT ?fields FROM payments FINAL
-             WHERE ts BETWEEN toDateTime(?, 'UTC') AND toDateTime(?, 'UTC')
-               AND (has(?, src) OR has(?, dst))
-             ORDER BY ts DESC, tx_id DESC LIMIT ?",
-        )
+        .query(&format!(
+            "SELECT ?fields FROM payments FINAL WHERE {TOUCHING}
+             ORDER BY ts DESC, tx_id DESC LIMIT ?"
+        ))
+        .bind(accounts.to_vec())
         .bind(from)
         .bind(to)
-        .bind(accounts.to_vec())
-        .bind(accounts.to_vec())
         .bind(limit)
         .fetch_all()
         .await?)
@@ -259,12 +275,12 @@ pub async fn payments_among(
     to: u32,
 ) -> Result<Vec<Payment>> {
     Ok(ch
-        .query(
-            "SELECT ?fields FROM payments FINAL
-             WHERE ts BETWEEN toDateTime(?, 'UTC') AND toDateTime(?, 'UTC')
+        .query(&format!(
+            "SELECT ?fields FROM payments FINAL WHERE {TOUCHING}
                AND has(?, src) AND has(?, dst)
-             ORDER BY ts, tx_id LIMIT 500",
-        )
+             ORDER BY ts, tx_id LIMIT 500"
+        ))
+        .bind(accounts.to_vec())
         .bind(from)
         .bind(to)
         .bind(accounts.to_vec())
@@ -297,15 +313,19 @@ async fn scatter_gather(ch: &Client, a: &AlertDetail, from: u32) -> Result<Vec<P
             .bind(from)
             .bind(a.ts)
     };
+    // Both legs read the account index: a row with `sent` = 1 is a payment
+    // from `account` to `counterparty`, with `sent` = 0 one the other way.
     // gathering leg: X paid the sender, and X's payees paid the receiver
     let gather: Option<Widest> = widest(
-        "SELECT src AS end, groupUniqArray(dst) AS middles FROM payments FINAL
-         WHERE ts BETWEEN toDateTime(?, 'UTC') AND toDateTime(?, 'UTC')
-           AND src IN (SELECT src FROM payments
-                       WHERE dst = ? AND ts BETWEEN toDateTime(?, 'UTC') AND toDateTime(?, 'UTC'))
-           AND dst IN (SELECT src FROM payments
-                       WHERE dst = ? AND ts BETWEEN toDateTime(?, 'UTC') AND toDateTime(?, 'UTC'))
-           AND src != dst
+        "SELECT account AS end, groupUniqArray(counterparty) AS middles FROM account_payments
+         WHERE sent = 1 AND ts BETWEEN toDateTime(?, 'UTC') AND toDateTime(?, 'UTC')
+           AND account IN (SELECT counterparty FROM account_payments
+                           WHERE account = ? AND sent = 0
+                             AND ts BETWEEN toDateTime(?, 'UTC') AND toDateTime(?, 'UTC'))
+           AND counterparty IN (SELECT counterparty FROM account_payments
+                                WHERE account = ? AND sent = 0
+                                  AND ts BETWEEN toDateTime(?, 'UTC') AND toDateTime(?, 'UTC'))
+           AND account != counterparty
          GROUP BY end ORDER BY length(middles) DESC, end LIMIT 1",
         a.src,
         a.dst,
@@ -314,13 +334,15 @@ async fn scatter_gather(ch: &Client, a: &AlertDetail, from: u32) -> Result<Vec<P
     .await?;
     // scattering leg: the receiver paid Y, and the sender's payees paid Y
     let scatter: Option<Widest> = widest(
-        "SELECT dst AS end, groupUniqArray(src) AS middles FROM payments FINAL
-         WHERE ts BETWEEN toDateTime(?, 'UTC') AND toDateTime(?, 'UTC')
-           AND dst IN (SELECT dst FROM payments
-                       WHERE src = ? AND ts BETWEEN toDateTime(?, 'UTC') AND toDateTime(?, 'UTC'))
-           AND src IN (SELECT dst FROM payments
-                       WHERE src = ? AND ts BETWEEN toDateTime(?, 'UTC') AND toDateTime(?, 'UTC'))
-           AND src != dst
+        "SELECT account AS end, groupUniqArray(counterparty) AS middles FROM account_payments
+         WHERE sent = 0 AND ts BETWEEN toDateTime(?, 'UTC') AND toDateTime(?, 'UTC')
+           AND account IN (SELECT counterparty FROM account_payments
+                           WHERE account = ? AND sent = 1
+                             AND ts BETWEEN toDateTime(?, 'UTC') AND toDateTime(?, 'UTC'))
+           AND counterparty IN (SELECT counterparty FROM account_payments
+                                WHERE account = ? AND sent = 1
+                                  AND ts BETWEEN toDateTime(?, 'UTC') AND toDateTime(?, 'UTC'))
+           AND account != counterparty
          GROUP BY end ORDER BY length(middles) DESC, end LIMIT 1",
         a.dst,
         a.src,
@@ -338,12 +360,12 @@ async fn scatter_gather(ch: &Client, a: &AlertDetail, from: u32) -> Result<Vec<P
         (a.src, s.end, s.middles)
     };
     Ok(ch
-        .query(
-            "SELECT ?fields FROM payments FINAL
-             WHERE ts BETWEEN toDateTime(?, 'UTC') AND toDateTime(?, 'UTC')
+        .query(&format!(
+            "SELECT ?fields FROM payments FINAL WHERE {TOUCHING}
                AND ((src = ? AND has(?, dst)) OR (dst = ? AND has(?, src)))
-             ORDER BY ts, tx_id LIMIT 500",
-        )
+             ORDER BY ts, tx_id LIMIT 500"
+        ))
+        .bind(vec![first, last])
         .bind(from)
         .bind(a.ts)
         .bind(first)

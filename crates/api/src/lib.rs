@@ -297,13 +297,9 @@ async fn account(
 ) -> Result<Json<AccountView>> {
     let to = match q.at {
         Some(t) => t,
-        None => {
-            let latest = data::payments_touching(&s.ch, &[id], 0, u32::MAX, 1).await?;
-            latest
-                .first()
-                .map(|p| p.ts)
-                .ok_or_else(|| not_found("payments for this account"))?
-        }
+        None => data::last_payment(&s.ch, id)
+            .await?
+            .ok_or_else(|| not_found("payments for this account"))?,
     };
     let from = to.saturating_sub(s.window);
     let payments = data::payments_touching(&s.ch, &[id], from, to, 500).await?;

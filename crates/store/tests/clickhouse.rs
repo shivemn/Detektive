@@ -86,6 +86,30 @@ async fn loads_files_and_reads_them_back() {
     assert_eq!(count(&ch, "payments").await, 4000);
     assert_eq!(count(&ch, "alerts").await, 25);
 
+    // the account index has every payment under both of its ends
+    let indexed = |sent: u8| {
+        let client = client.clone();
+        async move {
+            client
+                .query("SELECT uniqExact(tx_id) FROM account_payments WHERE sent = ?")
+                .bind(sent)
+                .fetch_one::<u64>()
+                .await
+                .unwrap()
+        }
+    };
+    assert_eq!(indexed(1).await, 4000);
+    assert_eq!(indexed(0).await, 4000);
+    // and a database from before the index gets it filled on start
+    client
+        .query("TRUNCATE TABLE account_payments")
+        .execute()
+        .await
+        .unwrap();
+    ensure_schema(&ch).await.unwrap();
+    assert_eq!(indexed(1).await, 4000);
+    assert_eq!(count(&ch, "account_payments").await, 8000);
+
     // loading again writes every row twice, and FINAL still sees one of each
     detektive_store::load::alerts(&client, &alerts_file())
         .await
