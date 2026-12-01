@@ -1,0 +1,30 @@
+{
+  "name": "detektive-console",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "The analyst console: alert queue, the ring drawn in time order, reasons and verdicts",
+  "license": "MIT",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "build:demo": "tsc --noEmit && vite build --mode demo",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "snapshot": "node scripts/snapshot.mjs"
+  },
+  "dependencies": {
+    "cytoscape": "^3.35.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^5.2.0",
+    "typescript": "~5.9.3",
+    "vite": "^7.3.8",
+    "vite-plugin-singlefile": "^2.3.4",
+    "vitest": "^3.2.7"
+  }
+}

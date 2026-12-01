@@ -1,0 +1,26 @@
+name: console
+
+on:
+  push:
+    paths: ["console/**", ".github/workflows/console.yml"]
+  pull_request:
+    paths: ["console/**", ".github/workflows/console.yml"]
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: console
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: console/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
