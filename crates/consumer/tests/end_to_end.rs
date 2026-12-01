@@ -84,6 +84,7 @@ fn config(brokers: &str, group: &str) -> Config {
         graph: Default::default(),
         model: None,
         network: None,
+        drift_window: 100_000,
         alerts_topic: None,
     }
 }
@@ -427,6 +428,7 @@ async fn alerts_reach_the_alerts_topic_and_match_lightgbm() {
         stop_after: Some(data.transactions.len() as u64),
         model: Some(model),
         network: Some(fixtures.join("network")),
+        drift_window: 1000,
         alerts_topic: Some("alerts".to_owned()),
         ..config(&brokers, "scoring")
     })

@@ -25,9 +25,10 @@ use axum::extract::State as AxumState;
 use axum::http::header::CONTENT_TYPE;
 use axum::response::IntoResponse;
 use axum::routing::get;
+use detektive_score::drift::Drift;
 use prometheus::{
-    Encoder, Gauge, Histogram, HistogramOpts, IntCounter, IntCounterVec, IntGauge, IntGaugeVec,
-    Opts, Registry, TextEncoder,
+    Encoder, Gauge, GaugeVec, Histogram, HistogramOpts, IntCounter, IntCounterVec, IntGauge,
+    IntGaugeVec, Opts, Registry, TextEncoder,
 };
 use rdkafka::ClientContext;
 use rdkafka::consumer::{ConsumerContext, Rebalance};
@@ -78,6 +79,11 @@ pub struct Metrics {
     pub network_time: Histogram,
     pub network_history: IntGauge,
     pub network_bytes: IntGauge,
+    pub drift_psi: GaugeVec,
+    pub drift_worst_psi: Gauge,
+    pub drift_score_psi: Gauge,
+    pub drift_score_ks: Gauge,
+    pub drift_window: IntGauge,
 }
 
 impl Metrics {
@@ -285,6 +291,29 @@ impl Metrics {
                 "detektive_network_history_bytes",
                 "Memory the graph network's history holds, roughly",
             )?,
+            drift_psi: GaugeVec::new(
+                Opts::new(
+                    "detektive_drift_psi",
+                    "PSI of each model feature over the drift window, against the validation period",
+                ),
+                &["feature", "seasonal"],
+            )?,
+            drift_worst_psi: Gauge::new(
+                "detektive_drift_worst_psi",
+                "The largest PSI of any feature that does not follow the clock",
+            )?,
+            drift_score_psi: Gauge::new(
+                "detektive_drift_score_psi",
+                "PSI of the model's score over the drift window",
+            )?,
+            drift_score_ks: Gauge::new(
+                "detektive_drift_score_ks",
+                "KS distance of the model's score over the drift window",
+            )?,
+            drift_window: IntGauge::new(
+                "detektive_drift_window_payments",
+                "Scored payments in the drift window so far",
+            )?,
             registry,
         };
         m.registry.register(Box::new(m.messages.clone()))?;
@@ -325,6 +354,11 @@ impl Metrics {
         m.registry.register(Box::new(m.network_time.clone()))?;
         m.registry.register(Box::new(m.network_history.clone()))?;
         m.registry.register(Box::new(m.network_bytes.clone()))?;
+        m.registry.register(Box::new(m.drift_psi.clone()))?;
+        m.registry.register(Box::new(m.drift_worst_psi.clone()))?;
+        m.registry.register(Box::new(m.drift_score_psi.clone()))?;
+        m.registry.register(Box::new(m.drift_score_ks.clone()))?;
+        m.registry.register(Box::new(m.drift_window.clone()))?;
         // make every outcome visible from the start, at 0
         for outcome in ["processed", "duplicate", "bad"] {
             m.messages.with_label_values(&[outcome]);
@@ -333,6 +367,18 @@ impl Metrics {
     }
 
     /// Current values in Prometheus text format.
+    pub fn set_drift(&self, d: &Drift) {
+        for (name, psi, seasonal) in &d.features {
+            self.drift_psi
+                .with_label_values(&[name.as_str(), if *seasonal { "true" } else { "false" }])
+                .set(*psi);
+        }
+        self.drift_worst_psi.set(d.worst().map_or(0.0, |w| w.1));
+        self.drift_score_psi.set(d.score_psi);
+        self.drift_score_ks.set(d.score_ks);
+        self.drift_window.set(d.payments as i64);
+    }
+
     pub fn render(&self) -> String {
         let mut buf = Vec::new();
         TextEncoder::new()

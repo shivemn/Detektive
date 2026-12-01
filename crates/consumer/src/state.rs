@@ -22,6 +22,7 @@ use detektive_graph::{
 
 use detektive_replay::india;
 use detektive_replay::model::{Currency, PaymentFormat};
+use detektive_score::drift::Monitor;
 use detektive_score::{Explanation, Live, Model, Row};
 
 use crate::bitset::BitSet;
@@ -145,6 +146,9 @@ pub struct State {
     pub network: Option<Live>,
     /// Payments the network scored at or above its own threshold.
     pub network_over: u64,
+    /// The scored payments against the model's validation period, when the
+    /// model came with `drift.json`.
+    pub drift: Option<Monitor>,
     window_words: String,
 }
 
@@ -178,6 +182,7 @@ impl State {
             alerts: 0,
             network: None,
             network_over: 0,
+            drift: None,
             window_words: describe_window(settings.window),
         }
     }
@@ -185,6 +190,17 @@ impl State {
     /// Score every payment with this model from now on.
     pub fn with_model(mut self, model: Model) -> Self {
         self.model = Some(model);
+        self
+    }
+
+    /// Watch the last `window` scored payments for drift, if the model has a
+    /// reference to compare them with.
+    pub fn with_drift(mut self, window: usize) -> Self {
+        self.drift = self
+            .model
+            .as_ref()
+            .and_then(Model::drift_reference)
+            .map(|r| Monitor::new(r.clone(), window.max(1)));
         self
     }
 
@@ -279,8 +295,12 @@ impl State {
         let scored = match (&self.model, &observation) {
             (Some(model), Some(obs)) => {
                 let clock = Instant::now();
-                let score = model.score(&row, &obs.features);
+                let x = model.features(&row, &obs.features);
+                let score = model.score_features(&x);
                 let took = clock.elapsed();
+                if let Some(d) = self.drift.as_mut() {
+                    d.observe(model.inputs(&x), score);
+                }
                 let alert = score >= model.threshold();
                 self.alerts += u64::from(alert);
                 let explanation = if alert {
@@ -578,6 +598,29 @@ mod tests {
             scores.windows(2).any(|w| w[0] != w[1]),
             "the features should move the score"
         );
+    }
+
+    #[test]
+    fn scored_payments_feed_the_drift_monitor() {
+        // no drift monitor without asking, or without a model
+        assert!(State::default().with_drift(10).drift.is_none());
+        let mut s = State::default().with_model(fixture_model()).with_drift(30);
+        assert!(s.drift.is_some(), "the test model comes with drift.json");
+        let now = Instant::now();
+        for i in 0..50u32 {
+            let e = event(i, 60 * i64::from(i), i % 7, (i * 3) % 11, "ach");
+            s.handle(0, Some(&e), now);
+        }
+        let d = s.drift.as_ref().unwrap().drift();
+        assert_eq!(d.payments, 30, "the window holds the last 30");
+        assert_eq!(
+            d.features.len(),
+            s.model.as_ref().unwrap().feature_order().len()
+        );
+        // every one paid by ACH: the payment method has moved a long way
+        let format = d.features.iter().find(|f| f.0 == "payment_format").unwrap();
+        assert!(format.1 > 0.25, "payment_format PSI {}", format.1);
+        assert!(d.score_ks >= 0.0 && d.score_ks <= 1.0);
     }
 
     #[test]

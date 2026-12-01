@@ -70,6 +70,7 @@ async fn events_through_the_mock_cluster() {
         graph: Default::default(),
         model: None,
         network: None,
+        drift_window: 100_000,
         alerts_topic: None,
     };
     let summary = run(

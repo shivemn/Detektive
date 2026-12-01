@@ -86,6 +86,11 @@ struct Args {
     #[arg(long, default_value = "none")]
     network: String,
 
+    /// Watch the last this many scored payments for drift (PSI per feature,
+    /// KS of the score) against the model's validation period
+    #[arg(long, default_value_t = 100_000)]
+    drift_window: usize,
+
     /// Topic for alerts ("none" to only log them)
     #[arg(long, default_value = "alerts")]
     alerts_topic: String,
@@ -127,6 +132,7 @@ async fn main() -> Result<()> {
         },
         model,
         network: (args.network != "none").then(|| args.network.clone().into()),
+        drift_window: args.drift_window,
         alerts_topic: (args.alerts_topic != "none").then_some(args.alerts_topic),
     };
     let metrics = Arc::new(Metrics::new()?);

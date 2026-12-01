@@ -63,6 +63,9 @@ pub struct Config {
     /// Also score every payment, in shadow, with the graph network saved in
     /// this directory (network.safetensors and network.json).
     pub network: Option<std::path::PathBuf>,
+    /// Watch the last this many scored payments for drift against the model's
+    /// validation period (when the model has `drift.json`).
+    pub drift_window: usize,
     /// Where alerts go. `None` only logs them.
     pub alerts_topic: Option<String>,
 }
@@ -152,7 +155,10 @@ pub async fn run(
             "scoring with model"
         );
         metrics.threshold.set(model.threshold());
-        state = state.with_model(model);
+        state = state.with_model(model).with_drift(cfg.drift_window);
+        if let Some(d) = &state.drift {
+            info!(window = d.window(), period = %d.reference().period, "watching for drift");
+        }
     }
     if let Some(dir) = &cfg.network {
         let live = Live::load(dir)
@@ -239,6 +245,12 @@ pub async fn run(
                                 metrics.network_history.set(live.history.stored() as i64);
                                 metrics.network_bytes.set(live.history.bytes() as i64);
                             }
+                        }
+                        if let Some(d) = &state.drift
+                            && scored.is_some()
+                            && d.filled() % DRIFT_EVERY == 0
+                        {
+                            metrics.set_drift(&d.drift());
                         }
                         if let (Some(s), Some(o)) = (&scored, &observation) {
                             metrics.scored.inc();
@@ -410,6 +422,9 @@ fn alert_json(
     };
     alert::alert_json(payment, o, &verdict).to_string()
 }
+
+/// How often (in scored payments) the drift numbers are worked out again.
+const DRIFT_EVERY: usize = 1000;
 
 /// Write an alert, keyed by tx_id, and wait for the broker to confirm it.
 async fn publish_alert(producer: &FutureProducer, topic: &str, tx: u32, alert: &str) -> Result<()> {
