@@ -316,7 +316,7 @@ async fn scatter_gather(ch: &Client, a: &AlertDetail, from: u32) -> Result<Vec<P
     // Both legs read the account index: a row with `sent` = 1 is a payment
     // from `account` to `counterparty`, with `sent` = 0 one the other way.
     // gathering leg: X paid the sender, and X's payees paid the receiver
-    let gather: Option<Widest> = widest(
+    let gather = widest(
         "SELECT account AS end, groupUniqArray(counterparty) AS middles FROM account_payments
          WHERE sent = 1 AND ts BETWEEN toDateTime(?, 'UTC') AND toDateTime(?, 'UTC')
            AND account IN (SELECT counterparty FROM account_payments
@@ -330,10 +330,9 @@ async fn scatter_gather(ch: &Client, a: &AlertDetail, from: u32) -> Result<Vec<P
         a.src,
         a.dst,
     )
-    .fetch_optional()
-    .await?;
+    .fetch_optional::<Widest>();
     // scattering leg: the receiver paid Y, and the sender's payees paid Y
-    let scatter: Option<Widest> = widest(
+    let scatter = widest(
         "SELECT account AS end, groupUniqArray(counterparty) AS middles FROM account_payments
          WHERE sent = 0 AND ts BETWEEN toDateTime(?, 'UTC') AND toDateTime(?, 'UTC')
            AND account IN (SELECT counterparty FROM account_payments
@@ -347,8 +346,8 @@ async fn scatter_gather(ch: &Client, a: &AlertDetail, from: u32) -> Result<Vec<P
         a.dst,
         a.src,
     )
-    .fetch_optional()
-    .await?;
+    .fetch_optional::<Widest>();
+    let (gather, scatter) = tokio::try_join!(gather, scatter)?;
     let width = |w: &Option<Widest>| w.as_ref().map_or(0, |w| w.middles.len());
     let (first, last, middles) = if width(&gather) >= width(&scatter) {
         match gather {
@@ -416,11 +415,16 @@ pub async fn graph(ch: &Client, a: &AlertDetail, window: u32) -> Result<Graph> {
     core.extend(a.ring.iter().copied());
     core.sort_unstable();
     core.dedup();
+    let ends = [a.src, a.dst];
+    let (among, around) = tokio::try_join!(
+        payments_among(ch, &core, from, a.ts),
+        payments_touching(ch, &ends, from, a.ts, AROUND),
+    )?;
     let mut payments: BTreeMap<u32, Payment> = BTreeMap::new();
-    for p in payments_among(ch, &core, from, a.ts).await? {
+    for p in among {
         payments.insert(p.tx_id, p);
     }
-    for p in payments_touching(ch, &[a.src, a.dst], from, a.ts, AROUND).await? {
+    for p in around {
         payments.entry(p.tx_id).or_insert(p);
     }
     let mut paths = HashSet::new();
