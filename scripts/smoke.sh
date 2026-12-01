@@ -124,8 +124,10 @@ grafana_reaches_prometheus() {
 
 log "checking configuration"
 docker compose config -q
-docker run --rm -v "$PWD/observability/prometheus.yml:/p.yml:ro" --entrypoint promtool \
-    prom/prometheus:v3.16.0 check config /p.yml
+# the config names alerts.yml beside it, as compose mounts them
+docker run --rm -v "$PWD/observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro" \
+    -v "$PWD/observability/alerts.yml:/etc/prometheus/alerts.yml:ro" --entrypoint promtool \
+    prom/prometheus:v3.16.0 check config /etc/prometheus/prometheus.yml
 
 log "building the image"
 docker compose build consumer
