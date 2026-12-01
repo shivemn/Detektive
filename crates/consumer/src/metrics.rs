@@ -511,6 +511,7 @@ mod tests {
         let m = Metrics::new().unwrap();
         m.lag.with_label_values(&["0"]).set(0);
         m.behind_partition.with_label_values(&["0"]).inc_by(0);
+        m.drift_psi.with_label_values(&["amount", "false"]).set(0.0);
         let exported: std::collections::HashSet<String> = m
             .render()
             .lines()
