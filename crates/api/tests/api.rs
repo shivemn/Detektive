@@ -66,6 +66,7 @@ async fn setup() -> Option<Setup> {
         ch: client,
         pg: pool,
         window: 96 * 3600,
+        metrics: std::sync::Arc::new(detektive_api::metrics::Metrics::new().unwrap()),
     };
     Some(Setup {
         app: router(state, None),
@@ -223,6 +224,29 @@ async fn from_queue_to_verdict() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
     let (status, _) = call(app, "GET", "/api/alerts?status=closed", None).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // every call above was timed under its route, not its path
+    let res = app
+        .clone()
+        .oneshot(Request::get("/metrics").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let text = String::from_utf8(
+        axum::body::to_bytes(res.into_body(), 1 << 20)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    for line in [
+        r#"detektive_api_request_seconds_count{method="GET",route="/api/overview",status="200"} 2"#,
+        r#"detektive_api_request_seconds_count{method="GET",route="/api/alerts",status="400"} 1"#,
+        r#"detektive_api_request_seconds_count{method="POST",route="/api/alerts/{id}/verdict",status="400"} 1"#,
+    ] {
+        assert!(text.contains(line), "missing {line}");
+    }
+    assert!(!text.contains(&format!("/api/alerts/{first}")));
 
     teardown(s).await;
 }

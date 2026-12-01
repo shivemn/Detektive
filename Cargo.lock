@@ -589,6 +589,7 @@ dependencies = [
  "deadpool-postgres",
  "detektive-replay",
  "detektive-store",
+ "prometheus",
  "serde",
  "serde_json",
  "tokio",

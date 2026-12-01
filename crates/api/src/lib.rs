@@ -12,6 +12,7 @@
 //! | `POST /api/alerts/{id}/assign` | `{"analyst"}` |
 //! | `GET /api/accounts/{id}` | an account's payments in the window, and its alerts |
 //! | `GET /api/live` | server-sent events: each new alert as it is stored |
+//! | `GET /metrics` | Prometheus metrics: request times by route, live feed connections |
 //!
 //! There is no sign-in: the analyst's name is whatever the console sends.
 //! This is for running locally, like the Grafana in the same stack; anything
@@ -19,10 +20,12 @@
 
 pub mod cases;
 pub mod data;
+pub mod metrics;
 
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use axum::extract::{Path, Query, State};
@@ -41,6 +44,7 @@ use tracing::warn;
 
 use crate::cases::{Case, Verdict, VerdictEntry};
 use crate::data::{AlertDetail, AlertSummary, Filter, Graph, Payment, Totals};
+use crate::metrics::Metrics;
 
 #[derive(Clone)]
 pub struct AppState {
@@ -48,9 +52,11 @@ pub struct AppState {
     pub pg: Pool,
     /// The graph window, in seconds: how far back the case view looks.
     pub window: u32,
+    pub metrics: Arc<Metrics>,
 }
 
 pub fn router(state: AppState, console: Option<PathBuf>) -> Router {
+    let metrics = state.metrics.clone();
     let api = Router::new()
         .route("/api/health", get(|| async { "ok" }))
         .route("/api/overview", get(overview))
@@ -61,7 +67,12 @@ pub fn router(state: AppState, console: Option<PathBuf>) -> Router {
         .route("/api/alerts/{id}/assign", post(assign))
         .route("/api/accounts/{id}", get(account))
         .route("/api/live", get(live))
-        .with_state(state);
+        .with_state(state)
+        .route_layer(axum::middleware::from_fn_with_state(
+            metrics.clone(),
+            metrics::track,
+        ))
+        .route("/metrics", get(metrics::serve).with_state(metrics));
     match console {
         // the console is a single-page app: unknown paths get its index
         Some(dir) => api.fallback_service(
@@ -332,7 +343,11 @@ async fn live(
 ) -> Result<Sse<impl Stream<Item = std::result::Result<Event, Infallible>>>> {
     let mut after = data::latest_stored_ms(&s.ch).await?;
     let (tx, rx) = tokio::sync::mpsc::channel(256);
+    let m = s.metrics.clone();
+    m.live_clients.inc();
     tokio::spawn(async move {
+        // counted down however the loop ends
+        let _connected = Disconnect(m.clone());
         loop {
             tokio::time::sleep(Duration::from_secs(1)).await;
             match data::stored_since(&s.ch, after).await {
@@ -346,6 +361,7 @@ async fn live(
                         if tx.send(Ok(event)).await.is_err() {
                             return; // the page went away
                         }
+                        m.live_sent.inc();
                     }
                 }
                 Err(e) => warn!(error = %e, "live alerts"),
@@ -356,4 +372,12 @@ async fn live(
         }
     });
     Ok(Sse::new(ReceiverStream::new(rx)).keep_alive(KeepAlive::default()))
+}
+
+struct Disconnect(Arc<Metrics>);
+
+impl Drop for Disconnect {
+    fn drop(&mut self) {
+        self.0.live_clients.dec();
+    }
 }

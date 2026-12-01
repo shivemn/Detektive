@@ -90,6 +90,7 @@ async fn main() -> Result<()> {
         ch,
         pg,
         window: args.window_hours * 3600,
+        metrics: std::sync::Arc::new(detektive_api::metrics::Metrics::new()?),
     };
     let app = router(state, args.console.clone());
     let listener = tokio::net::TcpListener::bind((args.host.as_str(), args.port))
