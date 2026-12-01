@@ -7,9 +7,10 @@ use anyhow::{Context, Result};
 use clap::Parser;
 
 use detektive_graph::{Engine, EngineConfig, Observation, Payment};
+use detektive_replay::event::{Event, EventOptions};
 use detektive_replay::load;
 use detektive_replay::model::Transaction;
-use detektive_score::{Live, Model, Row, WIDTH};
+use detektive_score::{Live, Model, Row, WIDTH, alert};
 
 /// Run an IBM AML transactions file through the graph engine and the models,
 /// in time order, and report how many payments would alert and how long
@@ -38,9 +39,15 @@ struct Args {
     network_scores: Option<PathBuf>,
 
     /// With --network, remember the first N payments without scoring them
-    /// (they still enter the history), e.g. the training period
+    /// (they still enter the history), e.g. the training period; no alerts
+    /// are written for them either
     #[arg(long, default_value_t = 0)]
     warm_up: usize,
+
+    /// Write every alert (score at or above the threshold) to this file, one
+    /// JSON object per line, in the consumer's alert format
+    #[arg(long)]
+    alerts: Option<PathBuf>,
 
     /// Window length, in hours of event time
     #[arg(long, default_value_t = 96.0)]
@@ -111,6 +118,17 @@ fn main() -> Result<()> {
         }
         None => None,
     };
+
+    let mut alerts_out = match &args.alerts {
+        Some(path) => {
+            anyhow::ensure!(model.is_some(), "--alerts needs --model");
+            let file =
+                File::create(path).with_context(|| format!("creating {}", path.display()))?;
+            Some(BufWriter::new(file))
+        }
+        None => None,
+    };
+    let mut alerts_written = 0u64;
 
     let mut network_out = match &args.network_scores {
         Some(path) => {
@@ -194,6 +212,7 @@ fn main() -> Result<()> {
             let Some(obs) = obs else { continue };
             let row = Row::from(t);
             position += 1;
+            let mut network_score = None;
             if let Some(live) = live.as_mut() {
                 if position.is_multiple_of(1024) {
                     let h = &live.history;
@@ -212,6 +231,7 @@ fn main() -> Result<()> {
                     if p >= live.network.threshold() {
                         network_alerts += 1;
                     }
+                    network_score = Some((p, live.network.threshold()));
                     if let Some(w) = network_out.as_mut() {
                         writeln!(w, "{},{p}", t.tx_id)?;
                     }
@@ -229,6 +249,22 @@ fn main() -> Result<()> {
             }
             if score >= model.threshold() {
                 alerts += 1;
+                if let Some(w) = alerts_out.as_mut()
+                    && position > args.warm_up
+                {
+                    let explanation =
+                        model.explain(&row, &obs.features, alert::REASONS, &window_words);
+                    let verdict = alert::Verdict {
+                        score,
+                        threshold: model.threshold(),
+                        explanation: explanation.as_ref(),
+                        network: network_score,
+                    };
+                    let event = Event::from_transaction(t, EventOptions::default());
+                    let payment = serde_json::to_value(&event)?;
+                    writeln!(w, "{}", alert::alert_json(payment, &obs, &verdict))?;
+                    alerts_written += 1;
+                }
             }
             if let Some(w) = out.as_mut() {
                 writeln!(w, "{},{score}", t.tx_id)?;
@@ -273,6 +309,10 @@ fn main() -> Result<()> {
     }
     if let Some(mut w) = network_out {
         w.flush()?;
+    }
+    if let Some(mut w) = alerts_out {
+        w.flush()?;
+        eprintln!("{alerts_written} alerts written");
     }
     let elapsed = started.elapsed().as_secs_f64();
 
