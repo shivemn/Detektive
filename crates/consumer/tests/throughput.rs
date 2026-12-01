@@ -21,6 +21,7 @@ use detektive_replay::{ReplayOptions, load, replay};
 #[ignore]
 async fn events_through_the_mock_cluster() {
     let path = std::env::var("DETEKTIVE_DATA").expect("set DETEKTIVE_DATA to an IBM *_Trans.csv");
+    let model = std::env::var_os("DETEKTIVE_MODEL").map(std::path::PathBuf::from);
     // the mock broker keeps only about 100k of these per partition and deletes
     // the oldest beyond that, so the consumer is checked against what it kept
     let n = 250_000;
@@ -68,18 +69,20 @@ async fn events_through_the_mock_cluster() {
         idle_timeout: Some(Duration::from_secs(15)),
         report_every: Duration::from_secs(600),
         graph: Default::default(),
-        model: None,
-        network: None,
+        model: model
+            .as_ref()
+            .map(|m| detektive_score::Model::load(m).expect("loading the model")),
+        network: model
+            .as_ref()
+            .map(|m| m.join("network"))
+            .filter(|n| n.is_dir()),
         drift_window: 100_000,
         alerts_topic: None,
     };
-    let summary = run(
-        cfg,
-        Arc::new(Metrics::new().unwrap()),
-        std::future::pending(),
-    )
-    .await
-    .unwrap();
+    let metrics = Arc::new(Metrics::new().unwrap());
+    let summary = run(cfg, metrics.clone(), std::future::pending())
+        .await
+        .unwrap();
     // everything the broker still holds must arrive, once
     assert_eq!(summary.processed, retained);
     eprintln!(
@@ -88,4 +91,37 @@ async fn events_through_the_mock_cluster() {
         summary.busy.as_secs_f64(),
         summary.per_second()
     );
+    let text = metrics.render();
+    for name in [
+        "detektive_consumer_handle_seconds",
+        "detektive_score_seconds",
+        "detektive_network_seconds",
+    ] {
+        if let Some(p99) = quantile(&text, name, 0.99) {
+            eprintln!("{name}: p99 under {:.0} µs", p99 * 1e6);
+        }
+    }
+}
+
+/// The upper bound of the first histogram bucket holding quantile `q`, read
+/// from the text format: coarse, but the same answer Grafana would give.
+fn quantile(text: &str, name: &str, q: f64) -> Option<f64> {
+    let prefix = format!("{name}_bucket{{");
+    let buckets: Vec<(f64, f64)> = text
+        .lines()
+        .filter(|l| l.starts_with(&prefix))
+        .filter_map(|l| {
+            let le = l.split("le=\"").nth(1)?.split('"').next()?;
+            let count: f64 = l.rsplit(' ').next()?.parse().ok()?;
+            Some((le.parse().unwrap_or(f64::INFINITY), count))
+        })
+        .collect();
+    let total = buckets.last()?.1;
+    if total == 0.0 {
+        return None;
+    }
+    buckets
+        .iter()
+        .find(|(_, c)| *c >= q * total)
+        .map(|(le, _)| *le)
 }
