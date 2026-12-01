@@ -12,6 +12,8 @@ Writes these files:
   feature order, the category codes, the alert threshold chosen on validation,
   and the scores this model got, so a deployed model can be traced back to its
   evaluation.
+- `drift.json`: how each feature and the score were spread over the
+  validation period: the reference for drift monitoring (`drift.py`).
 - `scores.csv` (with `--scores`): tx_id and LightGBM's score for every
   payment, so the Rust scorer can be checked against it row by row.
 
@@ -33,6 +35,7 @@ import polars as pl
 
 from detektive_ml.data import load
 from detektive_ml.evaluate import best_threshold, score_with_tail
+from detektive_ml.models import drift
 from detektive_ml.models.graph_boost import build, join_graph, train_lgbm
 
 TOLERANCE = 1e-4
@@ -228,7 +231,9 @@ def main() -> None:
         "split": m.info,
     }
     (args.out / "model.json").write_text(json.dumps(card, indent=2))
-    print(f"wrote {args.out / 'model.onnx'} and {args.out / 'model.json'}")
+    # what the validation period looked like, for drift monitoring
+    (args.out / "drift.json").write_text(json.dumps(drift.reference(m.X[m.val], m.names, p_val, "validation")))
+    print(f"wrote {args.out / 'model.onnx'}, {args.out / 'model.json'} and {args.out / 'drift.json'}")
 
     if args.scores:
         scores = booster.predict(m.X, num_iteration=best)
