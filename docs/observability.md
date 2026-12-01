@@ -113,6 +113,20 @@ time for lateness.
 | `detektive_score_seconds` | histogram | Time the model alone takes per payment |
 | `detektive_score_explain_seconds` | histogram | Time to work out the reasons behind one alert |
 | `detektive_score_threshold` | gauge | The loaded model's alert threshold |
+| `detektive_network_payments_total` | counter | Payments the graph network scored, in shadow |
+| `detektive_network_over_threshold_total` | counter | Payments the network scored at or above its own threshold (not alerted) |
+| `detektive_network_seconds` | histogram | Time the network takes per payment, history update included |
+| `detektive_network_history_payments` | gauge | Payments the network keeps (those inside its window) |
+| `detektive_network_history_bytes` | gauge | Memory the network's history holds, roughly |
+
+The store (`detektive-store`, port 9897, scraped as `detektive-store`) has its
+own:
+
+| Name | Type | Meaning |
+| --- | --- | --- |
+| `detektive_store_rows_total{table}` | counter | Rows written to ClickHouse, per table |
+| `detektive_store_insert_seconds` | histogram | Time to write one batch |
+| `detektive_store_bad_messages_total{topic}` | counter | Messages it could not read and skipped |
 
 What the graph metrics mean: [graph-engine.md](graph-engine.md).
 

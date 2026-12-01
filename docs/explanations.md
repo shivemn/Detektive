@@ -149,5 +149,5 @@ the consumer's log.
 - **Shares are in log-odds, not in score.** Log-odds add up and probabilities
   do not, so this is the honest unit. An analyst would still prefer a plain
   phrase such as "most of the score".
-- **The ring itself is shown as account ids.** It is not yet drawn. That
-  belongs to the case view in the console (weeks 17–19).
+- **The ring itself is shown as account ids** in the alert. The console's case
+  view draws it ([console.md](console.md)).
