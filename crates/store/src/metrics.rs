@@ -19,6 +19,9 @@ pub struct Metrics {
     pub bad: IntCounterVec,
     /// Time to write one batch to ClickHouse.
     pub insert_seconds: Histogram,
+    /// From a message entering Kafka to its row being in ClickHouse, taken
+    /// for the oldest message of each batch (the worst row in it).
+    pub freshness_seconds: Histogram,
 }
 
 impl Metrics {
@@ -45,10 +48,18 @@ impl Metrics {
                     0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0,
                 ]),
             )?,
+            freshness_seconds: Histogram::with_opts(
+                HistogramOpts::new(
+                    "detektive_store_freshness_seconds",
+                    "Seconds from a message entering Kafka to its row being in ClickHouse, oldest message per batch",
+                )
+                .buckets(vec![0.1, 0.25, 0.5, 1.0, 1.5, 2.0, 3.0, 5.0, 10.0, 30.0, 60.0]),
+            )?,
         };
         m.registry.register(Box::new(m.rows.clone()))?;
         m.registry.register(Box::new(m.bad.clone()))?;
         m.registry.register(Box::new(m.insert_seconds.clone()))?;
+        m.registry.register(Box::new(m.freshness_seconds.clone()))?;
         Ok(m)
     }
 

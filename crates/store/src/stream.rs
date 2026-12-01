@@ -9,12 +9,12 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
 use clickhouse::Client;
 use rdkafka::consumer::{CommitMode, Consumer, StreamConsumer};
-use rdkafka::{ClientConfig, Message, Offset, TopicPartitionList};
+use rdkafka::{ClientConfig, Message, Offset, Timestamp, TopicPartitionList};
 use tracing::{info, warn};
 
 use crate::db::{insert_alerts, insert_payments};
@@ -42,6 +42,8 @@ struct Batch {
     /// Highest offset seen per (topic, partition), committed after a write.
     offsets: HashMap<(String, i32), i64>,
     started: Option<Instant>,
+    /// Kafka create time of the oldest message, in Unix milliseconds.
+    oldest_ms: Option<i64>,
 }
 
 impl Batch {
@@ -76,6 +78,9 @@ pub async fn run(t: Topics, client: Client, metrics: Arc<Metrics>) -> Result<()>
                 let key = (m.topic().to_owned(), m.partition());
                 let offset = batch.offsets.entry(key).or_insert(m.offset());
                 *offset = (*offset).max(m.offset());
+                if let Timestamp::CreateTime(ms) = m.timestamp() {
+                    batch.oldest_ms = Some(batch.oldest_ms.map_or(ms, |o| o.min(ms)));
+                }
                 let payload = m.payload().unwrap_or_default();
                 let parsed = if m.topic() == t.payments {
                     PaymentRow::from_json(payload).map(|r| batch.payments.push(r))
@@ -116,6 +121,13 @@ async fn flush(
     insert_payments(client, &b.payments).await?;
     insert_alerts(client, &b.alerts).await?;
     m.insert_seconds.observe(clock.elapsed().as_secs_f64());
+    if let Some(oldest) = b.oldest_ms {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as i64);
+        m.freshness_seconds
+            .observe((now - oldest).max(0) as f64 / 1000.0);
+    }
     m.rows
         .with_label_values(&["payments"])
         .inc_by(b.payments.len() as u64);

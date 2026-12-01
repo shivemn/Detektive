@@ -161,6 +161,10 @@ async fn reads_the_topics_and_commits_after_writing() {
     assert_eq!(metrics.bad.with_label_values(&["payments"]).get(), 2);
     let written = metrics.rows.with_label_values(&["payments"]).get();
     assert_eq!(written, 1500);
+    // every batch reports how stale its oldest row was when it landed
+    let fresh = metrics.freshness_seconds.get_sample_count();
+    assert!(fresh >= 4, "{fresh} batches timed");
+    assert!(metrics.freshness_seconds.get_sample_sum() >= 0.0);
 
     // the same group again: everything was committed, so nothing is re-read
     let again = Arc::new(Metrics::new().unwrap());
