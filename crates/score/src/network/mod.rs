@@ -214,11 +214,12 @@ impl Codes {
             c.paid[i] = code("payment_currency", x.name())?;
             c.received[i] = code("receiving_currency", x.name())?;
         }
-        for h in 0..24 {
-            c.hour[h] = code("hour", &h.to_string())?;
+        for (h, slot) in c.hour.iter_mut().enumerate() {
+            *slot = code("hour", &h.to_string())?;
         }
-        for d in 1..8 {
-            c.weekday[d] = code("weekday", &d.to_string())?;
+        // weekdays are 1 (Monday) to 7; slot 0 stays unused
+        for (d, slot) in c.weekday.iter_mut().enumerate().skip(1) {
+            *slot = code("weekday", &d.to_string())?;
         }
         Ok(c)
     }
