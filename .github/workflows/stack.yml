@@ -12,6 +12,7 @@ on:
       - "crates/**"
       - "Cargo.toml"
       - "Cargo.lock"
+      - "console/**"
       - "scripts/smoke.sh"
       - ".github/workflows/stack.yml"
   workflow_dispatch:

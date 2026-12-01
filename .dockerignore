@@ -8,3 +8,7 @@ observability/
 .github/
 *.md
 !crates/**/*.md
+console/node_modules/
+console/dist/
+console/dist-demo/
+console/demo-snapshot.json

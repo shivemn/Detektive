@@ -1,13 +1,22 @@
 # Local stack: one Redpanda broker and its console, the Detektive consumer,
-# Prometheus and Grafana. Start with `docker compose up -d --build` (the first
-# build compiles librdkafka and takes a few minutes), stop with
-# `docker compose down` (add `-v` to also delete stored messages and metrics).
+# the store (payments and alerts into ClickHouse), Postgres for cases, the
+# analyst console and its API, Prometheus and Grafana. Start with
+# `docker compose up -d --build` (the first build compiles librdkafka and takes
+# a few minutes), stop with `docker compose down` (add `-v` to also delete
+# stored messages, tables, cases and metrics).
 #
 #   Kafka API for programs on your machine:  localhost:19092
+#   Analyst console:                          http://localhost:8090
 #   Redpanda Console:                         http://localhost:8080
 #   Consumer metrics:                         http://localhost:9898/metrics
+#   Store metrics:                            http://localhost:9897/metrics
+#   ClickHouse (HTTP):                        http://localhost:8123
+#   Postgres:                                 localhost:5432
 #   Prometheus:                               http://localhost:9090
 #   Grafana (dashboard "Detektive"):          http://localhost:3000
+#
+# The databases use the user and password "detektive", and the analyst
+# console has no sign-in: this stack is for running on your own machine.
 #
 # To score payments, export a model into ./models (see docs/scoring.md) and
 # set DETEKTIVE_MODEL=/models, on the command line or in .env. Without it the
@@ -19,7 +28,8 @@
 # Another project already on one of those ports? Pick others, on the command
 # line or in a .env file next to this one (kept out of git):
 #   GRAFANA_PORT=3001 PROMETHEUS_PORT=9091 docker compose up -d
-# CONSOLE_PORT and METRICS_PORT work the same way. Kafka's 19092 is fixed,
+# CONSOLE_PORT, METRICS_PORT, APP_PORT, STORE_METRICS_PORT, CLICKHOUSE_PORT
+# and POSTGRES_PORT work the same way. Kafka's 19092 is fixed,
 # because the broker advertises that address to clients.
 #
 # Feed it with the replayer, here 1 hour of data per second:
@@ -118,6 +128,87 @@ services:
     volumes:
       - ${DETEKTIVE_DATA_DIR:-./data/raw}:/data:ro
 
+  clickhouse:
+    image: clickhouse/clickhouse-server:25.8
+    container_name: detektive-clickhouse
+    environment:
+      CLICKHOUSE_DB: detektive
+      CLICKHOUSE_USER: detektive
+      CLICKHOUSE_PASSWORD: detektive
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+    ulimits:
+      nofile: { soft: 262144, hard: 262144 }
+    ports:
+      - "${CLICKHOUSE_PORT:-8123}:8123"
+    volumes:
+      - clickhouse-data:/var/lib/clickhouse
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8123/ping | grep -q Ok"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+
+  postgres:
+    image: postgres:16
+    container_name: detektive-postgres
+    environment:
+      POSTGRES_DB: detektive
+      POSTGRES_USER: detektive
+      POSTGRES_PASSWORD: detektive
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U detektive -d detektive"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+
+  # Payments and alerts from the topics into ClickHouse.
+  store:
+    image: detektive:dev
+    container_name: detektive-store
+    depends_on:
+      topics:
+        condition: service_completed_successfully
+      clickhouse:
+        condition: service_healthy
+      consumer:
+        condition: service_started # the consumer builds the image
+    entrypoint: ["detektive-store"]
+    command: ["run", "--brokers", "redpanda:9092"]
+    environment: &clickhouse-env
+      CLICKHOUSE_URL: http://clickhouse:8123
+      CLICKHOUSE_USER: detektive
+      CLICKHOUSE_PASSWORD: detektive
+      CLICKHOUSE_DATABASE: detektive
+    ports:
+      - "${STORE_METRICS_PORT:-9897}:9897"
+    restart: unless-stopped
+
+  # The analyst console and its API.
+  api:
+    image: detektive:dev
+    container_name: detektive-api
+    depends_on:
+      clickhouse:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      consumer:
+        condition: service_started
+    entrypoint: ["detektive-api"]
+    environment:
+      <<: *clickhouse-env
+      DATABASE_URL: postgresql://detektive:detektive@postgres:5432/detektive
+      HOST: 0.0.0.0
+      PORT: "8090"
+      CONSOLE_DIR: /usr/share/detektive/console
+    ports:
+      - "${APP_PORT:-8090}:8090"
+    restart: unless-stopped
+
   prometheus:
     image: prom/prometheus:v3.16.0
     container_name: detektive-prometheus
@@ -148,5 +239,7 @@ services:
 
 volumes:
   redpanda-data:
+  clickhouse-data:
+  postgres-data:
   prometheus-data:
   grafana-data:

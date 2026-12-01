@@ -1,8 +1,17 @@
-# One image with both binaries: detektive-consumer (the default) and
-# detektive-replay (built with Redpanda support).
+# One image with every binary: detektive-consumer (the default),
+# detektive-replay (built with Redpanda support), detektive-store and
+# detektive-api, plus the built analyst console that detektive-api serves.
 #
 #   docker build -t detektive:dev .
 #
+# Console stage: the React app, built to static files.
+FROM node:22-bookworm-slim AS console
+WORKDIR /console
+COPY console/package.json console/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY console/ ./
+RUN npm run build
+
 # Build stage: compiles librdkafka from source, so it needs cmake and the
 # curl headers (curl itself is not used at run time).
 FROM rust:1-bookworm AS build
@@ -17,14 +26,18 @@ COPY crates ./crates
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
     cargo build --release --locked \
-        -p detektive-consumer -p detektive-replay --features detektive-replay/kafka \
- && cp target/release/detektive-consumer target/release/detektive-replay /usr/local/bin/
+        -p detektive-consumer -p detektive-replay -p detektive-store -p detektive-api \
+        --features detektive-replay/kafka \
+ && cp target/release/detektive-consumer target/release/detektive-replay \
+       target/release/detektive-store target/release/detektive-api /usr/local/bin/
 
 # Run stage: the binaries only need libc, libm and libgcc_s, which the slim
 # image already has.
 FROM debian:bookworm-slim
 RUN useradd --system --uid 10001 --no-create-home detektive
-COPY --from=build /usr/local/bin/detektive-consumer /usr/local/bin/detektive-replay /usr/local/bin/
+COPY --from=build /usr/local/bin/detektive-consumer /usr/local/bin/detektive-replay \
+     /usr/local/bin/detektive-store /usr/local/bin/detektive-api /usr/local/bin/
+COPY --from=console /console/dist /usr/share/detektive/console
 USER detektive
-EXPOSE 9898
+EXPOSE 9898 9897 8090
 ENTRYPOINT ["detektive-consumer"]

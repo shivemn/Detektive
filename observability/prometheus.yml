@@ -21,6 +21,11 @@ scrape_configs:
         labels:
           runs_in: host
 
+  # The store: rows written to ClickHouse and batch write times.
+  - job_name: detektive-store
+    static_configs:
+      - targets: ["store:9897"]
+
   # Redpanda's own metrics (produce/fetch rates, partition sizes), for
   # exploring in Prometheus; the dashboard uses the consumer's metrics.
   - job_name: redpanda
