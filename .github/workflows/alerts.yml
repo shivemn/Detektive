@@ -1,0 +1,26 @@
+name: alerts
+
+# The Prometheus config and alerting rules, checked and unit-tested with the
+# promtool from the same image compose runs.
+on:
+  push:
+    paths: ["observability/*.yml", ".github/workflows/alerts.yml"]
+  pull_request:
+    paths: ["observability/*.yml", ".github/workflows/alerts.yml"]
+  workflow_dispatch:
+
+jobs:
+  promtool:
+    runs-on: ubuntu-latest
+    env:
+      PROMTOOL: docker run --rm -v ${{ github.workspace }}/observability:/o --entrypoint promtool prom/prometheus:v3.16.0
+    steps:
+      - uses: actions/checkout@v4
+      # prometheus.yml names its rules as mounted in compose; check them where they sit
+      - run: $PROMTOOL check rules /o/alerts.yml
+      - run: $PROMTOOL test rules /o/alerts_test.yml
+      - run: >-
+          docker run --rm
+          -v ${{ github.workspace }}/observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+          -v ${{ github.workspace }}/observability/alerts.yml:/etc/prometheus/alerts.yml:ro
+          --entrypoint promtool prom/prometheus:v3.16.0 check config /etc/prometheus/prometheus.yml

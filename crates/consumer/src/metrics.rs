@@ -537,4 +537,28 @@ mod tests {
             "expected the dashboard to query the consumer's metrics"
         );
     }
+
+    #[test]
+    fn the_alert_rules_use_exported_names() {
+        let rules = include_str!("../../../observability/alerts.yml");
+        let m = Metrics::new().unwrap();
+        m.lag.with_label_values(&["0"]).set(0);
+        m.drift_psi.with_label_values(&["amount", "false"]).set(0.0);
+        let text = m.render();
+        let mut seen = 0;
+        for prefix in ["detektive_consumer_", "detektive_drift_"] {
+            for (start, _) in rules.match_indices(prefix) {
+                let name: String = rules[start..]
+                    .chars()
+                    .take_while(|c| c.is_ascii_lowercase() || *c == '_')
+                    .collect();
+                assert!(
+                    text.lines().any(|l| l.starts_with(&name)),
+                    "alerts.yml uses {name}, which is not exported"
+                );
+                seen += 1;
+            }
+        }
+        assert!(seen >= 10);
+    }
 }

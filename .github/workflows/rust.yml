@@ -2,9 +2,9 @@ name: rust
 
 on:
   push:
-    paths: ["crates/**", "Cargo.toml", "Cargo.lock", ".github/workflows/rust.yml", "ml/tests/fixtures/**", "observability/grafana/dashboards/**", "ml/src/detektive_ml/graph_check.py", "ml/src/detektive_ml/nx_check.py", "ml/src/detektive_ml/synthetic.py", "scripts/check_features.sh"]
+    paths: ["crates/**", "Cargo.toml", "Cargo.lock", ".github/workflows/rust.yml", "ml/tests/fixtures/**", "observability/grafana/dashboards/**", "observability/alerts.yml", "ml/src/detektive_ml/graph_check.py", "ml/src/detektive_ml/nx_check.py", "ml/src/detektive_ml/synthetic.py", "scripts/check_features.sh"]
   pull_request:
-    paths: ["crates/**", "Cargo.toml", "Cargo.lock", ".github/workflows/rust.yml", "ml/tests/fixtures/**", "observability/grafana/dashboards/**", "ml/src/detektive_ml/graph_check.py", "ml/src/detektive_ml/nx_check.py", "ml/src/detektive_ml/synthetic.py", "scripts/check_features.sh"]
+    paths: ["crates/**", "Cargo.toml", "Cargo.lock", ".github/workflows/rust.yml", "ml/tests/fixtures/**", "observability/grafana/dashboards/**", "observability/alerts.yml", "ml/src/detektive_ml/graph_check.py", "ml/src/detektive_ml/nx_check.py", "ml/src/detektive_ml/synthetic.py", "scripts/check_features.sh"]
   workflow_dispatch:
 
 env:

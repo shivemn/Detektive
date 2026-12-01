@@ -86,3 +86,36 @@ pub async fn serve(listener: TcpListener, metrics: Arc<Metrics>) -> Result<()> {
     axum::serve(listener, app).await?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn check(file: &str, what: &str) {
+        let m = Metrics::new().unwrap();
+        m.rows.with_label_values(&["payments"]).inc();
+        m.bad.with_label_values(&["payments"]).inc();
+        let text = m.render();
+        let mut seen = 0;
+        for (start, _) in file.match_indices("detektive_store_") {
+            let name: String = file[start..]
+                .chars()
+                .take_while(|c| c.is_ascii_lowercase() || *c == '_')
+                .collect();
+            assert!(
+                text.lines().any(|l| l.starts_with(&name)),
+                "{what} uses {name}, which is not exported"
+            );
+            seen += 1;
+        }
+        assert!(seen > 0, "{what} should use the store's metrics");
+    }
+
+    #[test]
+    fn the_alert_rules_use_exported_names() {
+        check(
+            include_str!("../../../observability/alerts.yml"),
+            "alerts.yml",
+        );
+    }
+}

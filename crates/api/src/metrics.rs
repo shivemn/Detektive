@@ -85,3 +85,40 @@ pub async fn track(State(m): State<Arc<Metrics>>, req: Request, next: Next) -> R
 pub async fn serve(State(m): State<Arc<Metrics>>) -> impl IntoResponse {
     ([(CONTENT_TYPE, "text/plain; version=0.0.4")], m.render())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Names in the dashboard starting with `prefix`, each checked against
+    /// what `render` exports (histograms by their base name).
+    pub(crate) fn queried_names(dashboard: &str, prefix: &str) -> Vec<String> {
+        dashboard
+            .match_indices(prefix)
+            .map(|(start, _)| {
+                dashboard[start..]
+                    .chars()
+                    .take_while(|c| c.is_ascii_lowercase() || *c == '_')
+                    .collect()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_alert_rules_use_exported_names() {
+        let rules = include_str!("../../../observability/alerts.yml");
+        let m = Metrics::new().unwrap();
+        m.requests
+            .with_label_values(&["/api/alerts", "GET", "200"])
+            .observe(0.01);
+        let text = m.render();
+        let names = queried_names(rules, "detektive_api_");
+        assert!(!names.is_empty());
+        for name in names {
+            assert!(
+                text.lines().any(|l| l.starts_with(&name)),
+                "alerts.yml uses {name}, which is not exported"
+            );
+        }
+    }
+}

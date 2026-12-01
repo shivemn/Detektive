@@ -1,0 +1,266 @@
+# Alerting rules for Detektive. Prometheus loads this file (see
+# prometheus.yml); promtool tests it in CI against alerts_test.yml. The
+# reasoning behind each objective is in docs/slo.md.
+#
+# Five service level objectives, each a fraction of "bad" events that must
+# stay under its budget:
+#
+#   handle        a payment takes over 1 ms to decode, add to the graph and score   99%
+#   end_to_end    a payment is handled over 5 s after it was produced              99%
+#   store         a batch lands in ClickHouse over 5 s after its oldest message    99%
+#   api_latency   an API request takes over 500 ms (the live feed not counted)     99%
+#   api_errors    an API request fails with a 5xx                                  99.5%
+#
+# Burn-rate alerts follow the multiwindow method in Google's SRE workbook:
+# a page when the last hour burns budget 14.4 times faster than allowed (two
+# percent of a 30-day budget in one hour) and the last five minutes still do,
+# so it stops soon after the problem does; a ticket when six hours burn it six
+# times faster and the last half hour still does.
+#
+# `le` is matched as "5" or "5.0": Prometheus 3 rewrites whole-number bucket
+# bounds to "5.0" as it scrapes, older ones keep them as written.
+
+groups:
+  - name: detektive-slo-objectives
+    rules:
+      - record: detektive:slo_objective:ratio
+        expr: vector(0.99)
+        labels: { slo: handle }
+      - record: detektive:slo_objective:ratio
+        expr: vector(0.99)
+        labels: { slo: end_to_end }
+      - record: detektive:slo_objective:ratio
+        expr: vector(0.99)
+        labels: { slo: store }
+      - record: detektive:slo_objective:ratio
+        expr: vector(0.99)
+        labels: { slo: api_latency }
+      - record: detektive:slo_objective:ratio
+        expr: vector(0.995)
+        labels: { slo: api_errors }
+
+  # The share of bad events, over four windows. One group per window keeps
+  # the expressions side by side.
+  - name: detektive-sli-5m
+    rules:
+      - record: detektive:slo_errors:ratio_rate5m
+        labels: { slo: handle }
+        expr: |
+          1 - sum(rate(detektive_consumer_handle_seconds_bucket{le="0.001"}[5m]))
+            / sum(rate(detektive_consumer_handle_seconds_count[5m]))
+      - record: detektive:slo_errors:ratio_rate5m
+        labels: { slo: end_to_end }
+        expr: |
+          1 - sum(rate(detektive_consumer_end_to_end_latency_seconds_bucket{le=~"5(\\.0)?"}[5m]))
+            / sum(rate(detektive_consumer_end_to_end_latency_seconds_count[5m]))
+      - record: detektive:slo_errors:ratio_rate5m
+        labels: { slo: store }
+        expr: |
+          1 - sum(rate(detektive_store_freshness_seconds_bucket{le=~"5(\\.0)?"}[5m]))
+            / sum(rate(detektive_store_freshness_seconds_count[5m]))
+      - record: detektive:slo_errors:ratio_rate5m
+        labels: { slo: api_latency }
+        expr: |
+          1 - sum(rate(detektive_api_request_seconds_bucket{le="0.5"}[5m]))
+            / sum(rate(detektive_api_request_seconds_count[5m]))
+      - record: detektive:slo_errors:ratio_rate5m
+        labels: { slo: api_errors }
+        expr: |
+          sum(rate(detektive_api_request_seconds_count{status=~"5.."}[5m]))
+            / sum(rate(detektive_api_request_seconds_count[5m]))
+
+  - name: detektive-sli-30m
+    rules:
+      - record: detektive:slo_errors:ratio_rate30m
+        labels: { slo: handle }
+        expr: |
+          1 - sum(rate(detektive_consumer_handle_seconds_bucket{le="0.001"}[30m]))
+            / sum(rate(detektive_consumer_handle_seconds_count[30m]))
+      - record: detektive:slo_errors:ratio_rate30m
+        labels: { slo: end_to_end }
+        expr: |
+          1 - sum(rate(detektive_consumer_end_to_end_latency_seconds_bucket{le=~"5(\\.0)?"}[30m]))
+            / sum(rate(detektive_consumer_end_to_end_latency_seconds_count[30m]))
+      - record: detektive:slo_errors:ratio_rate30m
+        labels: { slo: store }
+        expr: |
+          1 - sum(rate(detektive_store_freshness_seconds_bucket{le=~"5(\\.0)?"}[30m]))
+            / sum(rate(detektive_store_freshness_seconds_count[30m]))
+      - record: detektive:slo_errors:ratio_rate30m
+        labels: { slo: api_latency }
+        expr: |
+          1 - sum(rate(detektive_api_request_seconds_bucket{le="0.5"}[30m]))
+            / sum(rate(detektive_api_request_seconds_count[30m]))
+      - record: detektive:slo_errors:ratio_rate30m
+        labels: { slo: api_errors }
+        expr: |
+          sum(rate(detektive_api_request_seconds_count{status=~"5.."}[30m]))
+            / sum(rate(detektive_api_request_seconds_count[30m]))
+
+  - name: detektive-sli-1h
+    rules:
+      - record: detektive:slo_errors:ratio_rate1h
+        labels: { slo: handle }
+        expr: |
+          1 - sum(rate(detektive_consumer_handle_seconds_bucket{le="0.001"}[1h]))
+            / sum(rate(detektive_consumer_handle_seconds_count[1h]))
+      - record: detektive:slo_errors:ratio_rate1h
+        labels: { slo: end_to_end }
+        expr: |
+          1 - sum(rate(detektive_consumer_end_to_end_latency_seconds_bucket{le=~"5(\\.0)?"}[1h]))
+            / sum(rate(detektive_consumer_end_to_end_latency_seconds_count[1h]))
+      - record: detektive:slo_errors:ratio_rate1h
+        labels: { slo: store }
+        expr: |
+          1 - sum(rate(detektive_store_freshness_seconds_bucket{le=~"5(\\.0)?"}[1h]))
+            / sum(rate(detektive_store_freshness_seconds_count[1h]))
+      - record: detektive:slo_errors:ratio_rate1h
+        labels: { slo: api_latency }
+        expr: |
+          1 - sum(rate(detektive_api_request_seconds_bucket{le="0.5"}[1h]))
+            / sum(rate(detektive_api_request_seconds_count[1h]))
+      - record: detektive:slo_errors:ratio_rate1h
+        labels: { slo: api_errors }
+        expr: |
+          sum(rate(detektive_api_request_seconds_count{status=~"5.."}[1h]))
+            / sum(rate(detektive_api_request_seconds_count[1h]))
+
+  - name: detektive-sli-6h
+    rules:
+      - record: detektive:slo_errors:ratio_rate6h
+        labels: { slo: handle }
+        expr: |
+          1 - sum(rate(detektive_consumer_handle_seconds_bucket{le="0.001"}[6h]))
+            / sum(rate(detektive_consumer_handle_seconds_count[6h]))
+      - record: detektive:slo_errors:ratio_rate6h
+        labels: { slo: end_to_end }
+        expr: |
+          1 - sum(rate(detektive_consumer_end_to_end_latency_seconds_bucket{le=~"5(\\.0)?"}[6h]))
+            / sum(rate(detektive_consumer_end_to_end_latency_seconds_count[6h]))
+      - record: detektive:slo_errors:ratio_rate6h
+        labels: { slo: store }
+        expr: |
+          1 - sum(rate(detektive_store_freshness_seconds_bucket{le=~"5(\\.0)?"}[6h]))
+            / sum(rate(detektive_store_freshness_seconds_count[6h]))
+      - record: detektive:slo_errors:ratio_rate6h
+        labels: { slo: api_latency }
+        expr: |
+          1 - sum(rate(detektive_api_request_seconds_bucket{le="0.5"}[6h]))
+            / sum(rate(detektive_api_request_seconds_count[6h]))
+      - record: detektive:slo_errors:ratio_rate6h
+        labels: { slo: api_errors }
+        expr: |
+          sum(rate(detektive_api_request_seconds_count{status=~"5.."}[6h]))
+            / sum(rate(detektive_api_request_seconds_count[6h]))
+
+  - name: detektive-slo-alerts
+    rules:
+      - alert: DetektiveErrorBudgetBurn
+        expr: |
+          (
+            detektive:slo_errors:ratio_rate1h > on (slo) (14.4 * (1 - detektive:slo_objective:ratio))
+          )
+          and on (slo)
+          (
+            detektive:slo_errors:ratio_rate5m > on (slo) (14.4 * (1 - detektive:slo_objective:ratio))
+          )
+        for: 2m
+        labels:
+          severity: page
+        annotations:
+          summary: "The {{ $labels.slo }} objective is burning its error budget fast"
+          description: "At this rate the 30-day budget for {{ $labels.slo }} is gone in about two days. See docs/slo.md."
+
+      - alert: DetektiveErrorBudgetSlowBurn
+        expr: |
+          (
+            detektive:slo_errors:ratio_rate6h > on (slo) (6 * (1 - detektive:slo_objective:ratio))
+          )
+          and on (slo)
+          (
+            detektive:slo_errors:ratio_rate30m > on (slo) (6 * (1 - detektive:slo_objective:ratio))
+          )
+        for: 15m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "The {{ $labels.slo }} objective is wearing down its error budget"
+          description: "At this rate the 30-day budget for {{ $labels.slo }} is gone in five days. See docs/slo.md."
+
+  - name: detektive-pipeline
+    rules:
+      # Prometheus knows two consumer targets (in Docker, on the host) and
+      # expects one of them to be down; both down means nothing is scoring.
+      - alert: DetektiveConsumerDown
+        expr: sum(up{job="detektive-consumer"}) == 0
+        for: 5m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "No consumer is running"
+          description: "Neither consumer target has answered a scrape for five minutes: payments are not being scored."
+
+      - alert: DetektiveStoreDown
+        expr: sum(up{job="detektive-store"}) == 0
+        for: 5m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "The store is not running"
+          description: "Payments and alerts are not reaching ClickHouse, so the console shows nothing new."
+
+      - alert: DetektiveConsumerLagging
+        expr: sum(detektive_consumer_lag_messages) > 100000
+        for: 10m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "The consumer is over 100,000 payments behind"
+          description: "Lag has stayed above 100,000 for ten minutes. A replay at full speed does this on purpose; anything else is a consumer that cannot keep up."
+
+      - alert: DetektiveStoreNotWriting
+        expr: |
+          sum(rate(detektive_consumer_messages_total{outcome="processed"}[5m])) > 0
+          unless sum(rate(detektive_store_rows_total{table="payments"}[5m])) > 0
+        for: 10m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "Payments are being scored but not stored"
+          description: "The consumer is processing payments and the store has written none for ten minutes."
+
+      - alert: DetektiveDeadLetters
+        expr: sum(increase(detektive_consumer_dead_lettered_total[15m])) > 0
+        labels:
+          severity: ticket
+        annotations:
+          summary: "Payments went to the dead-letter topic"
+          description: "Some messages could not be read as payments in the last 15 minutes. They are kept on the dead-letter topic."
+
+  # Drift over the consumer's rolling window, against the validation period
+  # (docs/drift.md). Both wait for the window to hold 10,000 payments, and
+  # neither pages: drift is a reason to look and maybe retrain, not to wake
+  # anyone.
+  - name: detektive-drift
+    rules:
+      - alert: DetektiveScoreDrift
+        expr: |
+          (max(detektive_drift_score_psi) > 0.25 or max(detektive_drift_score_ks) > 0.2)
+          and on () max(detektive_drift_window_payments) >= 10000
+        for: 30m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "The score distribution has moved away from validation"
+          description: "Score PSI above 0.25 or KS above 0.2 for 30 minutes: alert volume and precision are no longer what the model card says."
+
+      - alert: DetektiveFeatureDrift
+        expr: |
+          max(detektive_drift_worst_psi) > 0.25
+          and on () max(detektive_drift_window_payments) >= 10000
+        for: 30m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "A model input has moved away from validation"
+          description: "The most-drifted feature (hour and weekday left out) has had PSI above 0.25 for 30 minutes. detektive_drift_psi shows which."

@@ -1,0 +1,223 @@
+# Unit tests for alerts.yml. Run them with promtool, from the repository root:
+#
+#   docker run --rm -v "$PWD/observability:/o" --entrypoint promtool \
+#     prom/prometheus:v3.16.0 test rules /o/alerts_test.yml
+#
+# Counters are written in promtool's series notation: '0+80x120' starts at 0
+# and grows by 80 every interval (a minute here) for 120 intervals.
+
+rule_files:
+  - alerts.yml
+
+evaluation_interval: 1m
+
+tests:
+  # A fifth of payments take over a millisecond: fast and slow burn both fire.
+  - interval: 1m
+    input_series:
+      - series: 'detektive_consumer_handle_seconds_bucket{le="0.001"}'
+        values: "0+80x120"
+      - series: "detektive_consumer_handle_seconds_count"
+        values: "0+100x120"
+    promql_expr_test:
+      # rounded, so float error in the division cannot fail the test
+      - expr: round(detektive:slo_errors:ratio_rate5m{slo="handle"}, 0.001)
+        eval_time: 30m
+        exp_samples:
+          - labels: '{slo="handle"}'
+            value: 0.2
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: DetektiveErrorBudgetBurn
+        exp_alerts: []
+      - eval_time: 70m
+        alertname: DetektiveErrorBudgetBurn
+        exp_alerts:
+          - exp_labels:
+              severity: page
+              slo: handle
+            exp_annotations:
+              summary: "The handle objective is burning its error budget fast"
+              description: "At this rate the 30-day budget for handle is gone in about two days. See docs/slo.md."
+      - eval_time: 70m
+        alertname: DetektiveErrorBudgetSlowBurn
+        exp_alerts:
+          - exp_labels:
+              severity: ticket
+              slo: handle
+            exp_annotations:
+              summary: "The handle objective is wearing down its error budget"
+              description: "At this rate the 30-day budget for handle is gone in five days. See docs/slo.md."
+
+  # Half a percent slow is inside a 99% objective: nothing fires.
+  - interval: 1m
+    input_series:
+      - series: 'detektive_consumer_handle_seconds_bucket{le="0.001"}'
+        values: "0+995x120"
+      - series: "detektive_consumer_handle_seconds_count"
+        values: "0+1000x120"
+    alert_rule_test:
+      - eval_time: 100m
+        alertname: DetektiveErrorBudgetBurn
+        exp_alerts: []
+      - eval_time: 100m
+        alertname: DetektiveErrorBudgetSlowBurn
+        exp_alerts: []
+
+  # A short spike: three slow minutes in an hour of good ones. The hour's
+  # share (5%) stays under the page line (14.4%), so it does not page.
+  - interval: 1m
+    input_series:
+      - series: 'detektive_consumer_handle_seconds_bucket{le="0.001"}'
+        values: "0+100x60 6000 6000 6000 6100+100x20"
+      - series: "detektive_consumer_handle_seconds_count"
+        values: "0+100x60 6100 6200 6300 6400+100x20"
+    alert_rule_test:
+      - eval_time: 66m
+        alertname: DetektiveErrorBudgetBurn
+        exp_alerts: []
+
+  # Whole-number bucket bounds, as Prometheus 3 stores them ("5.0"): a quarter
+  # of batches land late, so the store objective burns.
+  - interval: 1m
+    input_series:
+      - series: 'detektive_store_freshness_seconds_bucket{le="5.0"}'
+        values: "0+3x120"
+      - series: "detektive_store_freshness_seconds_count"
+        values: "0+4x120"
+    alert_rule_test:
+      - eval_time: 70m
+        alertname: DetektiveErrorBudgetBurn
+        exp_alerts:
+          - exp_labels:
+              severity: page
+              slo: store
+            exp_annotations:
+              summary: "The store objective is burning its error budget fast"
+              description: "At this rate the 30-day budget for store is gone in about two days. See docs/slo.md."
+
+  # Server errors on one route; the other routes' good requests count too.
+  - interval: 1m
+    input_series:
+      - series: 'detektive_api_request_seconds_count{route="/api/alerts",method="GET",status="200"}'
+        values: "0+90x120"
+      - series: 'detektive_api_request_seconds_count{route="/api/alerts/{id}/graph",method="GET",status="500"}'
+        values: "0+10x120"
+      - series: 'detektive_api_request_seconds_bucket{route="/api/alerts",method="GET",status="200",le="0.5"}'
+        values: "0+90x120"
+      - series: 'detektive_api_request_seconds_bucket{route="/api/alerts/{id}/graph",method="GET",status="500",le="0.5"}'
+        values: "0+10x120"
+    promql_expr_test:
+      - expr: round(detektive:slo_errors:ratio_rate1h{slo=~"api_.*"}, 0.001)
+        eval_time: 70m
+        exp_samples:
+          - labels: '{slo="api_errors"}'
+            value: 0.1
+          - labels: '{slo="api_latency"}'
+            value: 0
+    alert_rule_test:
+      - eval_time: 70m
+        alertname: DetektiveErrorBudgetBurn
+        exp_alerts:
+          - exp_labels:
+              severity: page
+              slo: api_errors
+            exp_annotations:
+              summary: "The api_errors objective is burning its error budget fast"
+              description: "At this rate the 30-day budget for api_errors is gone in about two days. See docs/slo.md."
+
+  # Both consumer targets down; the store up but idle.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="detektive-consumer",instance="consumer:9898"}'
+        values: "0x10"
+      - series: 'up{job="detektive-consumer",instance="host.docker.internal:9899"}'
+        values: "0x10"
+      - series: 'up{job="detektive-store",instance="store:9897"}'
+        values: "1x10"
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: DetektiveConsumerDown
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: DetektiveConsumerDown
+        exp_alerts:
+          - exp_labels:
+              severity: ticket
+            exp_annotations:
+              summary: "No consumer is running"
+              description: "Neither consumer target has answered a scrape for five minutes: payments are not being scored."
+      - eval_time: 6m
+        alertname: DetektiveStoreDown
+        exp_alerts: []
+
+  # One consumer target up (the usual case) is fine.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="detektive-consumer",instance="consumer:9898"}'
+        values: "1x10"
+      - series: 'up{job="detektive-consumer",instance="host.docker.internal:9899"}'
+        values: "0x10"
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: DetektiveConsumerDown
+        exp_alerts: []
+
+  # Payments scored, none stored.
+  - interval: 1m
+    input_series:
+      - series: 'detektive_consumer_messages_total{outcome="processed"}'
+        values: "0+500x30"
+      - series: 'detektive_store_rows_total{table="payments"}'
+        values: "1000x30"
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: DetektiveStoreNotWriting
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: DetektiveStoreNotWriting
+        exp_alerts:
+          - exp_labels:
+              severity: ticket
+            exp_annotations:
+              summary: "Payments are being scored but not stored"
+              description: "The consumer is processing payments and the store has written none for ten minutes."
+
+  # The score moves after half an hour; the alert waits another 30 minutes.
+  - interval: 1m
+    input_series:
+      - series: 'detektive_drift_score_psi{job="detektive-consumer",instance="consumer:9898"}'
+        values: "0.05x30 0.4x60"
+      - series: 'detektive_drift_score_ks{job="detektive-consumer",instance="consumer:9898"}'
+        values: "0.03x90"
+      - series: 'detektive_drift_worst_psi{job="detektive-consumer",instance="consumer:9898"}'
+        values: "0.1x90"
+      - series: 'detektive_drift_window_payments{job="detektive-consumer",instance="consumer:9898"}'
+        values: "100000x90"
+    alert_rule_test:
+      - eval_time: 50m
+        alertname: DetektiveScoreDrift
+        exp_alerts: []
+      - eval_time: 70m
+        alertname: DetektiveScoreDrift
+        exp_alerts:
+          - exp_labels:
+              severity: ticket
+            exp_annotations:
+              summary: "The score distribution has moved away from validation"
+              description: "Score PSI above 0.25 or KS above 0.2 for 30 minutes: alert volume and precision are no longer what the model card says."
+      - eval_time: 70m
+        alertname: DetektiveFeatureDrift
+        exp_alerts: []
+
+  # Drift numbers over a window that has barely started mean nothing.
+  - interval: 1m
+    input_series:
+      - series: 'detektive_drift_worst_psi{job="detektive-consumer",instance="consumer:9898"}'
+        values: "3x60"
+      - series: 'detektive_drift_window_payments{job="detektive-consumer",instance="consumer:9898"}'
+        values: "2000x60"
+    alert_rule_test:
+      - eval_time: 50m
+        alertname: DetektiveFeatureDrift
+        exp_alerts: []
