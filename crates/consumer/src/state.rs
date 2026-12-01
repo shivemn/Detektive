@@ -79,7 +79,7 @@ pub struct NetworkScored {
 }
 
 /// How many reasons an alert carries.
-pub const REASONS: usize = 5;
+pub use detektive_score::alert::REASONS;
 
 /// "4 days", "36 hours": the window as an alert's reasons describe it.
 pub fn describe_window(window: Duration) -> String {

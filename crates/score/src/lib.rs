@@ -14,6 +14,7 @@
 //! arithmetic as the PyTorch model, one payment at a time, over a history of
 //! each account's recent payments. See docs/gnn.md.
 
+pub mod alert;
 pub mod forest;
 pub mod model;
 pub mod network;

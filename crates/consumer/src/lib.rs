@@ -32,7 +32,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
 use detektive_graph::Observation;
-use detektive_score::{Live, Model};
+use detektive_score::{Live, Model, alert};
 use rdkafka::config::ClientConfig;
 use rdkafka::consumer::{CommitMode, Consumer, StreamConsumer};
 use rdkafka::error::{KafkaError, RDKafkaErrorCode};
@@ -396,34 +396,19 @@ fn alert_json(
     network: Option<&NetworkScored>,
     live: Option<&Live>,
 ) -> String {
-    let f = &o.features;
     let payment: serde_json::Value = msg
         .payload()
         .and_then(|p| serde_json::from_slice(p).ok())
         .unwrap_or(serde_json::Value::Null);
-    serde_json::json!({
-        "tx_id": o.tx,
-        "score": s.score,
-        "threshold": threshold,
-        "payment": payment,
-        "explanation": s.explanation.as_deref().map(|(e, _)| e),
-        // the graph network's view, in shadow: reported, never the reason for the alert
-        "network": network.zip(live).map(|(n, l)| serde_json::json!({
-            "score": n.score,
-            "threshold": l.network.threshold(),
-        })),
-        "graph": {
-            "pair_count": f.pair_count,
-            "sender_fan_out": f.src_fan_out,
-            "receiver_fan_in": f.dst_fan_in,
-            "cycles": f.cycles,
-            "shortest_cycle": f.shortest_cycle,
-            "ring_repeats": f.ring_repeats,
-            "scatter_gather": f.scatter_gather,
-            "ring": o.cycles.example.iter().map(|h| h.src).collect::<Vec<_>>(),
-        },
-    })
-    .to_string()
+    let verdict = alert::Verdict {
+        score: s.score,
+        threshold,
+        explanation: s.explanation.as_deref().map(|(e, _)| e),
+        network: network
+            .zip(live)
+            .map(|(n, l)| (n.score, l.network.threshold())),
+    };
+    alert::alert_json(payment, o, &verdict).to_string()
 }
 
 /// Write an alert, keyed by tx_id, and wait for the broker to confirm it.
