@@ -112,7 +112,11 @@ mod tests {
     }
 
     #[test]
-    fn the_alert_rules_use_exported_names() {
+    fn the_dashboard_and_alert_rules_use_exported_names() {
+        check(
+            include_str!("../../../observability/grafana/dashboards/services.json"),
+            "the services dashboard",
+        );
         check(
             include_str!("../../../observability/alerts.yml"),
             "alerts.yml",

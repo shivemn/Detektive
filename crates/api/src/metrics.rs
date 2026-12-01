@@ -105,6 +105,24 @@ mod tests {
     }
 
     #[test]
+    fn every_api_metric_the_dashboard_queries_is_exported() {
+        let dashboard = include_str!("../../../observability/grafana/dashboards/services.json");
+        let m = Metrics::new().unwrap();
+        m.requests
+            .with_label_values(&["/api/alerts", "GET", "200"])
+            .observe(0.01);
+        let text = m.render();
+        let names = queried_names(dashboard, "detektive_api_");
+        assert!(names.len() >= 5, "the dashboard should query the API");
+        for name in names {
+            assert!(
+                text.lines().any(|l| l.starts_with(&name)),
+                "dashboard queries {name}, which is not exported"
+            );
+        }
+    }
+
+    #[test]
     fn the_alert_rules_use_exported_names() {
         let rules = include_str!("../../../observability/alerts.yml");
         let m = Metrics::new().unwrap();
