@@ -31,6 +31,9 @@ picks the alert threshold on validation. It writes these files:
 - `model.json`: the feature order, the category codes, the threshold, and the
   scores the model got.
 - `model.txt`: the same trees in LightGBM's own format.
+- `drift.json`: the validation period's distribution of every feature and of
+  the score, for drift monitoring ([drift.md](drift.md)). Optional: a model
+  without it scores the same, unwatched.
 
 The exported model has 774 trees and 47,214 nodes. Its threshold is 0.1611.
 On the test set it gets F1 42.93 (58.99 including the tail), so it is one of

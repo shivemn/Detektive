@@ -18,7 +18,9 @@ docker compose run --rm replay --speed 3600   # one hour of data per second
 
 Then open http://localhost:3000. The "Detektive: payment stream" dashboard
 is the home page; no login is needed (anonymous access is on, for local use
-only).
+only). "Detektive: store, API and objectives" is beside it in the Detektive
+folder. Alerts show on http://localhost:9090/alerts; the rules, what each
+objective means and the load tests behind them are in [slo.md](slo.md).
 
 On Windows, keep the dataset inside WSL for speed and point the replayer at
 it: `DETEKTIVE_DATA_DIR=$HOME/detektive-data docker compose run --rm replay`.
@@ -118,6 +120,11 @@ time for lateness.
 | `detektive_network_seconds` | histogram | Time the network takes per payment, history update included |
 | `detektive_network_history_payments` | gauge | Payments the network keeps (those inside its window) |
 | `detektive_network_history_bytes` | gauge | Memory the network's history holds, roughly |
+| `detektive_drift_psi{feature,seasonal}` | gauge | PSI of each model feature over the drift window ([drift.md](drift.md)) |
+| `detektive_drift_worst_psi` | gauge | The highest feature PSI, hour and weekday left out |
+| `detektive_drift_score_psi` | gauge | PSI of the score over the drift window |
+| `detektive_drift_score_ks` | gauge | KS distance of the score over the drift window |
+| `detektive_drift_window_payments` | gauge | Scored payments the drift window holds |
 
 The store (`detektive-store`, port 9897, scraped as `detektive-store`) has its
 own:
@@ -127,6 +134,16 @@ own:
 | `detektive_store_rows_total{table}` | counter | Rows written to ClickHouse, per table |
 | `detektive_store_insert_seconds` | histogram | Time to write one batch |
 | `detektive_store_bad_messages_total{topic}` | counter | Messages it could not read and skipped |
+| `detektive_store_freshness_seconds` | histogram | Kafka to ClickHouse, for the oldest message of each batch |
+
+So does the API (`detektive-api`, at `/metrics` on its own port, scraped as
+`detektive-api`):
+
+| Name | Type | Meaning |
+| --- | --- | --- |
+| `detektive_api_request_seconds{route,method,status}` | histogram | Request time; the route as matched (`/api/alerts/{id}`), so ids do not become labels. The live feed is not timed |
+| `detektive_api_live_clients` | gauge | Consoles connected to the live feed |
+| `detektive_api_live_alerts_sent_total` | counter | Alerts sent on the live feed, over all consoles |
 
 What the graph metrics mean: [graph-engine.md](graph-engine.md).
 
@@ -138,8 +155,10 @@ The consumer also serves `/health`, which answers `ok`.
   mock cluster (500 good messages and 1 bad one), then scrapes `/metrics` over
   HTTP, as Prometheus does. Every value must match what the consumer did,
   including a lag of 0 on each of the 3 partitions.
-- A unit test reads the Grafana dashboard and fails if any query uses a metric
-  name the consumer does not export, so the two cannot drift apart.
+- Unit tests read the Grafana dashboards and the alert rules and fail if any
+  query uses a metric name the consumer, the store or the API does not
+  export, so they cannot drift apart. The rules themselves have promtool
+  tests ([slo.md](slo.md#how-the-rules-are-tested)).
 
 - `scripts/smoke.sh` runs the whole stack for real: it builds the image,
   starts Redpanda, the consumer, Prometheus and Grafana, replays 20,000

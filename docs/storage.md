@@ -73,11 +73,15 @@ cargo run --release -p detektive-store -- load \
 
   The first one that applies wins; an alert with none is "no shape".
 
-Loading all of HI-Small from files takes 15 seconds: 5,078,345 payments and
-1,580 alerts.
+Loading all of HI-Small from files takes about 21 seconds: 5,078,345 payments
+and 1,580 alerts (15 before the account index below). From the stream, on
+librdkafka's mock cluster, the store writes about 26,000 payments a second
+([slo.md](slo.md#the-store)).
 
 Metrics on port 9897: rows written per table, batch write time, bad
-messages. Prometheus scrapes them as `detektive-store`.
+messages, and freshness: for the oldest message of each batch, the time from
+entering Kafka to being in ClickHouse. Prometheus scrapes them as
+`detektive-store`.
 
 ## Cases and verdicts
 
@@ -124,19 +128,41 @@ Each payment is marked if it is part of the pattern: a ring hop, a leg of the
 scatter-gather, or a payment into the receiver of a fan-in or out of the
 sender of a fan-out (an account paying itself is not part of a fan).
 
-**Speed**, on the 2-core VM with all of HI-Small loaded:
+**Speed**, on the 2-core VM with all of HI-Small loaded, one request at a
+time (median, with the 99th percentile in brackets):
 
 | Route | Time |
 | --- | --- |
-| Queue, 500 alerts | 6–9 ms |
-| One alert | 5–6 ms |
-| Overview | 21–31 ms |
-| Graph around an alert | 160–230 ms |
-| An account | 250–330 ms |
+| Queue, 100 alerts | 7 ms (13) |
+| One alert | 6 ms (12) |
+| Overview | 28 ms (35) |
+| Graph around an alert | 53 ms (144) |
+| An account | 25 ms (47) |
 
-The graph and account routes scan the payments table with `FINAL`; bloom
-filter indexes on sender and receiver keep that to a few hundred
-milliseconds over 5 million rows.
+Under load, and what it took to get here: [slo.md](slo.md#the-api).
+
+### The account index
+
+`payments` is sorted by time, which suits the queue and the overview. An
+account's payments, though, are scattered through it, and the first version
+found them by scanning the window with bloom-filter indexes on sender and
+receiver. Those indexes skip nothing for an "either end" question (179 of 179
+granules read), so the account view took 250–330 ms and the graph 160–230 ms,
+and under a load test they were what gave way first.
+
+`account_payments` holds every payment twice, once under its sender
+(`sent = 1`) and once under its receiver (`sent = 0`), with the other end as
+`counterparty`, sorted by account. Two materialized views fill it on every
+insert into `payments`, so the store writes nothing extra; a database from
+before the index is filled once when the store next starts. It costs
+about 10 million narrow rows for HI-Small.
+
+The API then reads an account's payments in two steps: their `(ts, tx_id)`
+from the index, a few granules, then the rows from `payments`, where that
+pair is the sort key (12 of 610 granules for a busy account). The
+scatter-gather legs are answered from the index alone. On every one of the
+1,580 HI-Small alerts, the new queries return exactly what the old ones did:
+the same scatter-gather ends and middles, and the same payments around each.
 
 **No sign-in.** The analyst's name is whatever the console sends. This is a
 local stack, like the Grafana beside it with its anonymous admin. Anything
@@ -149,7 +175,9 @@ deployment work.
   - loading files, including loading the alerts twice;
   - reading both topics from librdkafka's mock cluster, with bad messages
     mixed in;
-  - a restart that must read nothing again, because everything was committed.
+  - a restart that must read nothing again, because everything was committed;
+  - the account index holding each payment under both ends, and being
+    refilled for a database that predates it.
 - `crates/api/tests/api.rs` runs against real ClickHouse and Postgres. It goes
   from queue to verdict and back:
   - the queue is sorted by score;
@@ -170,4 +198,5 @@ deployment work.
   TTL and alerts would be kept as long as the regulator requires.
 - **The window is fixed** at 4 days in the API and must match the engine's.
 - **One API process.** It holds no state of its own, so more could run behind
-  a load balancer, but nothing here does that yet.
+  a load balancer, but nothing here does that yet. On two cores ClickHouse,
+  not the API, is what runs out first ([slo.md](slo.md#the-api)).
