@@ -66,3 +66,8 @@ learning that generator. Laundering planted after training, in shapes and
 styles the models never saw, measures what they do when that stops being
 true. It is scored alongside the test period, not instead of it:
 [robustness.md](robustness.md).
+
+The same protocol runs on other datasets too: IBM's LI-Small, the separate
+SAML-D simulator and Elliptic's real Bitcoin data, with models retrained on
+each and the HI-Small models run on them unchanged:
+[validation.md](validation.md).

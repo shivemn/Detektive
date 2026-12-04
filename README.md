@@ -27,7 +27,9 @@ from Rust through ONNX.
 > stream is watched for drift against the validation period, every service
 > has objectives with burn-rate alerts, and each part has been load tested.
 > Laundering planted in shapes and styles the models never saw shows where
-> they stop working.
+> they stop working, and the pipeline has been run on three more datasets:
+> IBM's LI-Small, the separate SAML-D simulator and Elliptic's real Bitcoin
+> transactions.
 
 ## Data
 
@@ -72,6 +74,20 @@ Published results on HI-Small reach about 63 F1 with tree models on graph
 features computed over the whole test graph, future payments included. The
 comparison, ablations and how the settings were chosen:
 [docs/models.md](docs/models.md).
+
+### On other datasets
+
+The same pipeline, retrained on each dataset under the same protocol, and the
+HI-Small models run on them unchanged (F1 without the sparse tail):
+
+| Dataset | Retrained on it | HI-Small models, unchanged |
+| --- | ---: | ---: |
+| IBM LI-Small: same generator, half the laundering | trees 15.7 | trees 17.5, network 22.9 |
+| SAML-D: a separate simulator | trees 65.4 (14.9 without graph features) | about 0 |
+| Elliptic: real Bitcoin transactions (account engine not applicable) | trees 76.2 (78.7 at the paper's threshold; published random forest 78.8) | n/a |
+
+The method travels; trained models travel only within their generator.
+Details and what each says: [docs/validation.md](docs/validation.md).
 
 ### When launderers change their habits
 
@@ -367,6 +383,9 @@ cd ml && python -m detektive_ml.models.drift report ../data/processed/hi_small.p
 cd .. && cargo run --release -p detektive-score -- data/raw/HI-Small_Trans.csv --model models --drift-every 250000
 # simulated analysts against a running API
 python scripts/load_api.py --analysts 1,4,16 --seconds 30
+# other datasets: SAML-D into IBM's format, Elliptic on its own (docs/validation.md)
+cd ml && python -m detektive_ml.adapters saml-d ../data/raw/SAML-D.csv ../data/raw/SAML-D_Trans.csv
+python -m detektive_ml.elliptic ../data/raw && cd ..
 # plant unseen laundering, score it, report what was caught (docs/robustness.md)
 cd ml && python -m detektive_ml.inject plant ../data/raw/HI-Small_Trans.csv ../data/raw/HI-Small_Patterns.txt ../data/injected ../models
 ```
