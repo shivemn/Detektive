@@ -10,7 +10,7 @@ arrives. Every alert says which pattern it matched and why.
 The engine will be written in Rust. Models are trained in Python and served
 from Rust through ONNX.
 
-> **Status: week 19 of about 24.** What exists today is the data pipeline, the
+> **Status: week 20 of about 24.** What exists today is the data pipeline, the
 > evaluation protocol, a floor baseline, a Rust replayer that streams the data
 > in time order, a consumer service reading that stream from Redpanda,
 > Prometheus metrics with a Grafana dashboard, and the graph engine's features
@@ -26,6 +26,8 @@ from Rust through ONNX.
 > and an analyst console takes an alert from the queue to a verdict. The
 > stream is watched for drift against the validation period, every service
 > has objectives with burn-rate alerts, and each part has been load tested.
+> Laundering planted in shapes and styles the models never saw shows where
+> they stop working.
 
 ## Data
 
@@ -70,6 +72,30 @@ Published results on HI-Small reach about 63 F1 with tree models on graph
 features computed over the whole test graph, future payments included. The
 comparison, ablations and how the settings were chosen:
 [docs/models.md](docs/models.md).
+
+### When launderers change their habits
+
+The test period is more of the same laundering. To see past it, laundering
+is planted into HI-Small after training, on ordinary accounts, one change at
+a time, and scored by the frozen models (payments caught by the trees;
+attempts with at least one alert from either model):
+
+| Planted | Payments caught | Attempts caught |
+| --- | ---: | ---: |
+| IBM's own attempts in the same days | 60% | 100% |
+| The same kind of attempts, on ordinary accounts | 21% | 39% |
+| ... slowed to half speed | 19% | 34% |
+| ... with a tenth of the amounts | 2.7% | 8% |
+| ... paid by cheque instead of ACH | 0% | 0% |
+| New shape: a chain of 4 to 8 accounts | 18% | 54% |
+| New shape: a two-level fan-out | 5.2% | 39% |
+| New shape: five accounts all paying each other | 61% | 100% |
+
+Both models lean on who is paying: attempts through accounts with a clean
+past are caught far less, and the graph network, best on the test period,
+catches under 2% of them. Changing the payment method gets past both models
+completely. These set the next model work:
+[docs/robustness.md](docs/robustness.md).
 
 ## The stream
 
@@ -341,6 +367,8 @@ cd ml && python -m detektive_ml.models.drift report ../data/processed/hi_small.p
 cd .. && cargo run --release -p detektive-score -- data/raw/HI-Small_Trans.csv --model models --drift-every 250000
 # simulated analysts against a running API
 python scripts/load_api.py --analysts 1,4,16 --seconds 30
+# plant unseen laundering, score it, report what was caught (docs/robustness.md)
+cd ml && python -m detektive_ml.inject plant ../data/raw/HI-Small_Trans.csv ../data/raw/HI-Small_Patterns.txt ../data/injected ../models
 ```
 
 No dataset yet? `python -m detektive_ml.synthetic sample.csv` writes a small

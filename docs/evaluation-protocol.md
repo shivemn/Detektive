@@ -58,3 +58,11 @@ deviation. A gap between two models smaller than their spread is not a result.
 Each run writes `results/<model>__<dataset>__<utc time>.json` with the split
 sizes, per-seed scores and the summary, so any number in the README can be
 traced back to a file.
+
+## Beyond the test period
+
+The test period comes from the same generator as training, so it rewards
+learning that generator. Laundering planted after training, in shapes and
+styles the models never saw, measures what they do when that stops being
+true. It is scored alongside the test period, not instead of it:
+[robustness.md](robustness.md).
