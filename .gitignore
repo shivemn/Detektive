@@ -1,6 +1,7 @@
 # datasets stay out of git (download them, see data/README.md)
 data/raw/
 data/processed/
+data/injected/
 *.parquet
 *.csv
 !ml/tests/fixtures/*.csv
