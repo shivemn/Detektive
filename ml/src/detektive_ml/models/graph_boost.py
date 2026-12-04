@@ -54,14 +54,40 @@ class Matrix:
 
 
 def join_graph(df: pl.DataFrame, graph_csv: Path) -> tuple[pl.DataFrame, list[str]]:
-    """Attach the graph features by tx_id. Every payment must have a row."""
-    graph = pl.read_csv(graph_csv, infer_schema_length=0).select(pl.all().cast(pl.UInt32))
+    """Attach the graph features by tx_id. Every payment must have a row.
+
+    The features are picked by position rather than with a join, and the
+    account names (which nothing after this reads) are dropped: SAML-D's 9.5
+    million payments did not fit in memory otherwise.
+    """
+    # read as integers straight away: read as text first, the file takes
+    # several times its size in memory
+    header = pl.read_csv(graph_csv, n_rows=0).columns
+    graph = pl.read_csv(graph_csv, schema={c: pl.UInt32 for c in header})
     names = [c for c in graph.columns if c != "tx_id"]
-    joined = df.join(graph, on="tx_id", how="left").sort(["timestamp", "tx_id"])
-    missing = joined[names[0]].null_count()
+    ids = graph["tx_id"].to_numpy()
+    wanted = df["tx_id"].to_numpy()
+    size = int(max(ids.max(initial=0), wanted.max(initial=0))) + 1
+    where = np.full(size, -1, dtype=np.int64)
+    where[ids] = np.arange(len(ids))
+    rows = where[wanted]
+    missing = int((rows < 0).sum())
     if missing:
         raise ValueError(f"{missing:,} payments have no graph features; was the file made from the same data?")
+    features = graph.select(names)[pl.Series(rows)]
+    del graph
+    joined = df.drop([c for c in ("from_account", "to_account") if c in df.columns]).hstack(features)
+    if not in_time_order(joined):
+        joined = joined.sort(["timestamp", "tx_id"])
     return joined, names
+
+
+def in_time_order(df: pl.DataFrame) -> bool:
+    ts = df["timestamp"].to_numpy()
+    tx = df["tx_id"].to_numpy()
+    later = ts[1:] > ts[:-1]
+    tie = (ts[1:] == ts[:-1]) & (tx[1:] > tx[:-1])
+    return bool(np.all(later | tie))
 
 
 def build(
@@ -80,7 +106,8 @@ def build(
     """
     if which not in FEATURE_SETS:
         raise ValueError(f"feature set must be one of {FEATURE_SETS}")
-    df = df.sort(["timestamp", "tx_id"])
+    if not in_time_order(df):
+        df = df.sort(["timestamp", "tx_id"])
     split = time_split(df.select("timestamp", "is_laundering"))
     tail_start = sparse_tail_start(df.select("timestamp"))
     if only_format is not None:
