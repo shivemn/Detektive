@@ -107,6 +107,12 @@ time an alert is opened. The demo build swaps the API for the recorded
 snapshot (`src/demo.ts`). Verdicts there last only until the page is closed,
 and a few held-back alerts arrive every 20 seconds to show the live queue.
 
+Against an API started with `--read-only`, as in the public demo
+([demo.md](demo.md)), the console reads everything from the API as usual but
+keeps decisions in the browser (`src/local.ts`): they are laid over the queue
+and the case view so the console behaves the same, and nothing is stored. A
+banner says so.
+
 ## Known gaps
 
 - **No sign-in**, as noted in [storage.md](storage.md).
