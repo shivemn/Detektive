@@ -9,4 +9,4 @@ Requires=docker.service
 Type=oneshot
 WorkingDirectory=@REPO@
 Environment=DEMO_SPEED=200
-ExecStart=@REPO@/deploy/demo/cycle.sh
+ExecStart=/bin/bash @REPO@/deploy/demo/cycle.sh

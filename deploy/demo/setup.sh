@@ -51,7 +51,7 @@ if [ ! -f models/model.json ]; then
 fi
 
 sudo docker compose -f compose.yaml -f deploy/demo/compose.demo.yaml up -d --build
-sudo DEMO_SPEED="${DEMO_SPEED:-200}" deploy/demo/cycle.sh
+sudo DEMO_SPEED="${DEMO_SPEED:-200}" bash deploy/demo/cycle.sh
 
 sed "s#@REPO@#$REPO#" deploy/demo/detektive-demo.service | sudo tee /etc/systemd/system/detektive-demo.service >/dev/null
 sudo cp deploy/demo/detektive-demo.timer /etc/systemd/system/

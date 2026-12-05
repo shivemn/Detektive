@@ -4,7 +4,7 @@ A two-to-three-minute screen recording of the live demo, for the README and
 for anyone who will not click a link. One take per shot is enough; cut
 between them.
 
-**Before recording.** Restart the replay (`sudo deploy/demo/cycle.sh` on the
+**Before recording.** Restart the replay (`sudo bash deploy/demo/cycle.sh` on the
 server) and wait about ten minutes, so the queue has a few dozen alerts and
 more are arriving. Use a 1920 × 1080 window, the dark theme, and your name
 in the analyst box. Turn off notifications.

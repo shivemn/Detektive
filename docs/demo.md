@@ -98,7 +98,7 @@ sudo docker compose -f compose.yaml -f deploy/demo/compose.demo.yaml ps
 # follow the consumer (or store, api, caddy)
 sudo docker compose -f compose.yaml -f deploy/demo/compose.demo.yaml logs -f consumer
 # restart the replay now, or at another speed
-sudo DEMO_SPEED=100 deploy/demo/cycle.sh
+sudo DEMO_SPEED=100 bash deploy/demo/cycle.sh
 # when the next restart is due
 systemctl list-timers detektive-demo.timer
 # after pulling new code

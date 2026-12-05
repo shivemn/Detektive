@@ -3,8 +3,8 @@
 # replay HI-Small into it. The timer runs this every few hours, so a visitor
 # always finds a queue that is filling up. Run from anywhere:
 #
-#   deploy/demo/cycle.sh            # 200 times real speed
-#   DEMO_SPEED=100 deploy/demo/cycle.sh
+#   bash deploy/demo/cycle.sh            # 200 times real speed
+#   DEMO_SPEED=100 bash deploy/demo/cycle.sh
 #
 # At 200x, the busy days of HI-Small take about an hour and a half, a few
 # alerts a minute; the last days are sparse and pass quietly. The models are
