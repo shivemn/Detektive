@@ -95,6 +95,8 @@ export interface Overview {
   by_pattern: { pattern: Pattern; alerts: number }[];
   by_day: { day: number; alerts: number }[];
   cases: Partial<Record<Status, number>>;
+  /// The API refuses decisions: a public demo.
+  read_only?: boolean;
 }
 
 export interface Account {
@@ -124,6 +126,8 @@ export interface QueueQuery {
 /// Where the console gets its data: the API, or a recorded snapshot.
 export interface Source {
   readonly demo: boolean;
+  /// Decisions are kept in this browser, not stored (a read-only API).
+  readonly local?: boolean;
   overview(): Promise<Overview>;
   queue(q: QueueQuery): Promise<QueueRow[]>;
   alert(id: number): Promise<AlertView>;

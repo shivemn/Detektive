@@ -243,6 +243,12 @@ export function App({ source }: { source: Source }) {
             Detektive. Decisions are kept only while this page is open.
           </div>
         )}
+        {source.local && (
+          <div className="banner">
+            A public demo: IBM's AML HI-Small dataset (synthetic, not real payments) replayed as a live stream and
+            scored by Detektive as it arrives. Your decisions stay in this browser; nothing you do here is stored.
+          </div>
+        )}
         {loadError && <div className="banner error">{loadError}</div>}
       </div>
       <div className="panes">
