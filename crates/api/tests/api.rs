@@ -18,6 +18,7 @@ use detektive_store::db::{ClickHouse, ensure_schema};
 
 struct Setup {
     app: Router,
+    state: AppState,
     ch: ClickHouse,
     admin: String,
     pg_name: String,
@@ -67,9 +68,11 @@ async fn setup() -> Option<Setup> {
         pg: pool,
         window: 96 * 3600,
         metrics: std::sync::Arc::new(detektive_api::metrics::Metrics::new().unwrap()),
+        read_only: false,
     };
     Some(Setup {
-        app: router(state, None),
+        app: router(state.clone(), None),
+        state,
         ch,
         admin,
         pg_name: name,
@@ -225,6 +228,38 @@ async fn from_queue_to_verdict() {
     let (status, _) = call(app, "GET", "/api/alerts?status=closed", None).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 
+    // a read-only demo shows everything and stores nothing
+    let demo = router(
+        AppState {
+            read_only: true,
+            // its own metrics, so the counts checked below are the main app's
+            metrics: std::sync::Arc::new(detektive_api::metrics::Metrics::new().unwrap()),
+            ..s.state.clone()
+        },
+        None,
+    );
+    let (status, body) = call(&demo, "GET", "/api/overview", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["read_only"], true);
+    let (status, body) = call(
+        &demo,
+        "POST",
+        &format!("/api/alerts/{first}/verdict"),
+        Some(json!({"verdict": "genuine", "analyst": "Visitor", "note": ""})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let (status, _) = call(
+        &demo,
+        "POST",
+        &format!("/api/alerts/{first}/assign"),
+        Some(json!({"analyst": "Visitor"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (_, body) = call(app, "GET", "/api/overview", None).await;
+    assert_eq!(body["read_only"], false);
+
     // every call above was timed under its route, not its path
     let res = app
         .clone()
@@ -240,7 +275,7 @@ async fn from_queue_to_verdict() {
     )
     .unwrap();
     for line in [
-        r#"detektive_api_request_seconds_count{method="GET",route="/api/overview",status="200"} 2"#,
+        r#"detektive_api_request_seconds_count{method="GET",route="/api/overview",status="200"} 3"#,
         r#"detektive_api_request_seconds_count{method="GET",route="/api/alerts",status="400"} 1"#,
         r#"detektive_api_request_seconds_count{method="POST",route="/api/alerts/{id}/verdict",status="400"} 1"#,
     ] {

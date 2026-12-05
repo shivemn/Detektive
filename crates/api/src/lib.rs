@@ -16,7 +16,9 @@
 //!
 //! There is no sign-in: the analyst's name is whatever the console sends.
 //! This is for running locally, like the Grafana in the same stack; anything
-//! shared needs authentication in front of it first.
+//! shared needs authentication in front of it first. The one exception is the
+//! public demo, which runs with `--read-only`: verdicts and assignments are
+//! refused with 403, and the console keeps decisions in the visitor's browser.
 
 pub mod cases;
 pub mod data;
@@ -53,6 +55,10 @@ pub struct AppState {
     /// The graph window, in seconds: how far back the case view looks.
     pub window: u32,
     pub metrics: Arc<Metrics>,
+    /// A public demo: verdicts and assignments are refused, so nobody can
+    /// write to the shared database. The console keeps decisions in the
+    /// visitor's browser instead.
+    pub read_only: bool,
 }
 
 pub fn router(state: AppState, console: Option<PathBuf>) -> Router {
@@ -98,6 +104,16 @@ impl From<anyhow::Error> for ApiError {
     }
 }
 
+fn writable(s: &AppState) -> Result<()> {
+    if s.read_only {
+        return Err(ApiError(
+            StatusCode::FORBIDDEN,
+            "this is a read-only demo: decisions are kept in your browser, not stored".into(),
+        ));
+    }
+    Ok(())
+}
+
 fn not_found(what: &str) -> ApiError {
     ApiError(StatusCode::NOT_FOUND, format!("no {what}"))
 }
@@ -109,12 +125,14 @@ struct Overview {
     #[serde(flatten)]
     totals: Totals,
     cases: HashMap<String, i64>,
+    read_only: bool,
 }
 
 async fn overview(State(s): State<AppState>) -> Result<Json<Overview>> {
     Ok(Json(Overview {
         totals: data::totals(&s.ch).await?,
         cases: cases::counts(&s.pg).await?,
+        read_only: s.read_only,
     }))
 }
 
@@ -236,6 +254,7 @@ async fn verdict(
     Path(id): Path<u32>,
     Json(b): Json<VerdictBody>,
 ) -> Result<Json<Decided>> {
+    writable(&s)?;
     load_alert(&s, id).await?;
     let analyst = analyst_name(&b.analyst)?;
     if b.note.len() > 4000 {
@@ -261,6 +280,7 @@ async fn assign(
     Path(id): Path<u32>,
     Json(b): Json<AssignBody>,
 ) -> Result<Json<Case>> {
+    writable(&s)?;
     load_alert(&s, id).await?;
     Ok(Json(
         cases::assign(&s.pg, id, analyst_name(&b.analyst)?).await?,

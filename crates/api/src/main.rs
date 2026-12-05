@@ -48,6 +48,11 @@ struct Args {
     #[arg(long, default_value_t = 96)]
     window_hours: u32,
 
+    /// Refuse verdicts and assignments, for a public demo: the console then
+    /// keeps decisions in each visitor's browser
+    #[arg(long, env = "READ_ONLY")]
+    read_only: bool,
+
     /// Directory with the built console (console/dist) to serve at /
     #[arg(long, env = "CONSOLE_DIR")]
     console: Option<PathBuf>,
@@ -91,12 +96,13 @@ async fn main() -> Result<()> {
         pg,
         window: args.window_hours * 3600,
         metrics: std::sync::Arc::new(detektive_api::metrics::Metrics::new()?),
+        read_only: args.read_only,
     };
     let app = router(state, args.console.clone());
     let listener = tokio::net::TcpListener::bind((args.host.as_str(), args.port))
         .await
         .with_context(|| format!("binding {}:{}", args.host, args.port))?;
-    info!(address = %listener.local_addr()?, console = ?args.console, "serving");
+    info!(address = %listener.local_addr()?, console = ?args.console, read_only = args.read_only, "serving");
     axum::serve(listener, app)
         .with_graceful_shutdown(async {
             tokio::signal::ctrl_c().await.ok();
