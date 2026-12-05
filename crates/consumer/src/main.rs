@@ -94,6 +94,16 @@ struct Args {
     /// Topic for alerts ("none" to only log them)
     #[arg(long, default_value = "alerts")]
     alerts_topic: String,
+
+    /// Topic for every score, not only alerts ("none" for no scores; shadow
+    /// mode writes them to "scores" unless told otherwise)
+    #[arg(long)]
+    scores_topic: Option<String>,
+
+    /// Observe only: score every payment and write the scores, publish no
+    /// alerts. For running beside an existing system (docs/pilot.md)
+    #[arg(long)]
+    shadow: bool,
 }
 
 #[tokio::main]
@@ -134,7 +144,16 @@ async fn main() -> Result<()> {
         network: (args.network != "none").then(|| args.network.clone().into()),
         drift_window: args.drift_window,
         alerts_topic: (args.alerts_topic != "none").then_some(args.alerts_topic),
+        scores_topic: match args.scores_topic {
+            Some(t) if t == "none" => None,
+            Some(t) => Some(t),
+            None => args.shadow.then(|| "scores".to_owned()),
+        },
+        shadow: args.shadow,
     };
+    if cfg.shadow && cfg.model.is_none() {
+        anyhow::bail!("shadow mode records scores, so it needs a model (--model)");
+    }
     let metrics = Arc::new(Metrics::new()?);
     if args.metrics_addr != "none" {
         let listener = tokio::net::TcpListener::bind(&args.metrics_addr)

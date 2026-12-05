@@ -24,6 +24,7 @@
 pub mod bitset;
 pub mod event;
 pub mod metrics;
+pub mod scores;
 pub mod state;
 
 use std::future::Future;
@@ -41,6 +42,7 @@ use rdkafka::producer::{FutureProducer, FutureRecord};
 use tracing::{info, warn};
 
 use crate::metrics::{Assignment, Metrics, MetricsContext};
+use crate::scores::Recorder;
 use crate::state::{NetworkScored, Outcome, Scored, State};
 
 pub use crate::state::GraphSettings;
@@ -68,6 +70,11 @@ pub struct Config {
     pub drift_window: usize,
     /// Where alerts go. `None` only logs them.
     pub alerts_topic: Option<String>,
+    /// Write every score here, not only alerts (see `scores`).
+    pub scores_topic: Option<String>,
+    /// Observe only: score and record, but publish no alerts, whatever
+    /// `alerts_topic` says. For running beside an existing system.
+    pub shadow: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -91,6 +98,8 @@ pub struct Summary {
     /// Payments the model scored, and how many of them alerted.
     pub scored: u64,
     pub alerts: u64,
+    /// Scores written to the scores topic and confirmed by the broker.
+    pub scores_written: u64,
     /// From the first message to the last: the time spent actually consuming,
     /// without the group join before it or the idle wait after it.
     pub busy: Duration,
@@ -131,19 +140,21 @@ pub async fn run(
         .with_context(|| format!("connecting consumer to {}", cfg.brokers))?;
     consumer.subscribe(&[&cfg.topic]).context("subscribing")?;
 
-    // one producer for dead letters and alerts, if either has a topic
-    let producer: Option<FutureProducer> =
-        if cfg.dead_letter_topic.is_some() || cfg.alerts_topic.is_some() {
-            Some(
-                ClientConfig::new()
-                    .set("bootstrap.servers", &cfg.brokers)
-                    .set("enable.idempotence", "true")
-                    .create()
-                    .context("creating producer for dead letters and alerts")?,
-            )
-        } else {
-            None
-        };
+    // one producer for dead letters, alerts and scores, if any has a topic
+    let producer: Option<FutureProducer> = if cfg.dead_letter_topic.is_some()
+        || cfg.alerts_topic.is_some()
+        || cfg.scores_topic.is_some()
+    {
+        Some(
+            ClientConfig::new()
+                .set("bootstrap.servers", &cfg.brokers)
+                .set("enable.idempotence", "true")
+                .create()
+                .context("creating producer for dead letters and alerts")?,
+        )
+    } else {
+        None
+    };
 
     info!(topic = %cfg.topic, group = %cfg.group, "consuming");
     let mut state = State::new(cfg.graph);
@@ -172,6 +183,21 @@ pub async fn run(
             "scoring with the graph network too, in shadow"
         );
         state = state.with_network(live);
+    }
+    let mut recorder = match (&cfg.scores_topic, &state.model, &producer) {
+        (Some(topic), Some(model), Some(producer)) => {
+            let id = model
+                .card()
+                .created_utc
+                .clone()
+                .unwrap_or_else(|| "unknown".into());
+            info!(topic, model = %id, "writing every score");
+            Some(Recorder::new(producer.clone(), topic.clone(), id))
+        }
+        _ => None,
+    };
+    if cfg.shadow {
+        info!("shadow mode: observing only, no alerts are published");
     }
     let mut dead_lettered = 0u64;
     let mut progress = Progress::new();
@@ -209,7 +235,13 @@ pub async fn run(
                 info!("no messages for {:?}, stopping", cfg.idle_timeout.unwrap_or_default());
                 break;
             }
-            _ = report.tick() => progress.log(&state),
+            _ = report.tick() => {
+                progress.log(&state);
+                // quiet spells release held offsets too
+                if let Some(r) = recorder.as_mut() {
+                    r.release(&consumer).await?;
+                }
+            }
             received = consumer.recv() => {
                 let message = received.context("receiving")?;
                 last_message = Instant::now();
@@ -252,6 +284,9 @@ pub async fn run(
                         {
                             metrics.set_drift(&d.drift());
                         }
+                        if let (Some(r), Some(s), Some(o)) = (recorder.as_mut(), &scored, &observation) {
+                            r.record(o.tx, s.score, network.as_ref().map(|n| n.score)).await?;
+                        }
                         if let (Some(s), Some(o)) = (&scored, &observation) {
                             metrics.scored.inc();
                             metrics.score.observe(s.score);
@@ -269,7 +304,7 @@ pub async fn run(
                                     .and_then(|(e, _)| e.reasons.first())
                                     .map_or(String::new(), |r| r.text.clone());
                                 warn!(tx = o.tx, score = format!("{:.3}", s.score), threshold = format!("{threshold:.3}"), because, "alert");
-                                if let (Some(producer), Some(topic)) = (&producer, &cfg.alerts_topic) {
+                                if let (false, Some(producer), Some(topic)) = (cfg.shadow, &producer, &cfg.alerts_topic) {
                                     publish_alert(producer, topic, o.tx, &alert).await?;
                                     metrics.alerts_published.inc();
                                 }
@@ -326,9 +361,21 @@ pub async fn run(
                 }
                 metrics.accounts.set(state.accounts() as i64);
                 metrics.event_time.set(state.max_ts.unwrap_or_default());
-                consumer.store_offset_from_message(&message).context("storing offset")?;
+                match recorder.as_mut() {
+                    // held until the payment's score is confirmed
+                    Some(r) => {
+                        r.hold(message.topic(), message.partition(), message.offset());
+                        if r.due() {
+                            r.release(&consumer).await?;
+                        }
+                    }
+                    None => consumer.store_offset_from_message(&message).context("storing offset")?,
+                }
             }
         }
+    }
+    if let Some(r) = recorder.as_mut() {
+        r.release(&consumer).await?;
     }
 
     // commit whatever was handled since the last automatic commit
@@ -349,6 +396,7 @@ pub async fn run(
         too_late: graph.too_late,
         scored: metrics.scored.get(),
         alerts: state.alerts,
+        scores_written: recorder.as_ref().map_or(0, |r| r.written),
         processed: state.processed,
         duplicates: state.duplicates,
         bad: state.bad,

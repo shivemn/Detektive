@@ -77,6 +77,8 @@ async fn events_through_the_mock_cluster() {
             .map(|m| m.join("network"))
             .filter(|n| n.is_dir()),
         drift_window: 100_000,
+        scores_topic: None,
+        shadow: false,
         alerts_topic: None,
     };
     let metrics = Arc::new(Metrics::new().unwrap());

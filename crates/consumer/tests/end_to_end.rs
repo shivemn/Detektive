@@ -85,6 +85,8 @@ fn config(brokers: &str, group: &str) -> Config {
         model: None,
         network: None,
         drift_window: 100_000,
+        scores_topic: None,
+        shadow: false,
         alerts_topic: None,
     }
 }
@@ -484,4 +486,109 @@ async fn alerts_reach_the_alerts_topic_and_match_lightgbm() {
             );
         }
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn shadow_mode_writes_every_score_and_no_alert() {
+    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../score/tests/fixtures");
+    let data = detektive_replay::load::load_csv(&fixtures.join("sample.csv")).unwrap();
+    let model = detektive_score::Model::load(&fixtures).unwrap();
+    let lightgbm: HashMap<u32, f64> = std::fs::read_to_string(fixtures.join("scores.csv"))
+        .unwrap()
+        .lines()
+        .skip(1)
+        .map(|l| {
+            let (id, score) = l.trim_end().split_once(',').unwrap();
+            (id.parse().unwrap(), score.parse().unwrap())
+        })
+        .collect();
+
+    let cluster = MockCluster::new(1).unwrap();
+    cluster.create_topic("payments-one", 1, 1).unwrap();
+    cluster.create_topic("alerts", 1, 1).unwrap();
+    cluster.create_topic("scores", 1, 1).unwrap();
+    let brokers = cluster.bootstrap_servers();
+    publish_to(&brokers, "payments-one", &data.transactions);
+    let n = data.transactions.len() as u64;
+
+    let shadow = |group: &str| Config {
+        topic: "payments-one".to_owned(),
+        model: Some(model.clone()),
+        network: Some(fixtures.join("network")),
+        alerts_topic: Some("alerts".to_owned()),
+        scores_topic: Some("scores".to_owned()),
+        shadow: true,
+        ..config(&brokers, group)
+    };
+    let summary = consume(Config {
+        stop_after: Some(n),
+        ..shadow("shadow")
+    })
+    .await;
+    // the model still finds its alerts, and publishes none of them
+    assert!(summary.alerts > 0);
+    assert_eq!(summary.scored, n);
+    assert_eq!(summary.scores_written, n);
+
+    let read_all = |topic: &str| {
+        let reader: BaseConsumer = ClientConfig::new()
+            .set("bootstrap.servers", &brokers)
+            .set("group.id", format!("{topic}-reader"))
+            .set("auto.offset.reset", "earliest")
+            .create()
+            .unwrap();
+        reader.subscribe(&[topic]).unwrap();
+        let mut out = Vec::new();
+        let mut quiet = std::time::Instant::now();
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        while std::time::Instant::now() < deadline && quiet.elapsed() < Duration::from_secs(5) {
+            if let Some(Ok(m)) = reader.poll(Duration::from_millis(100)) {
+                out.push(
+                    serde_json::from_slice::<serde_json::Value>(m.payload().unwrap()).unwrap(),
+                );
+                quiet = std::time::Instant::now();
+                if out.len() as u64 == n {
+                    break;
+                }
+            }
+        }
+        out
+    };
+    assert!(
+        read_all("alerts").is_empty(),
+        "shadow mode published an alert"
+    );
+
+    // one score per payment, the same LightGBM gave, from a named model
+    let scores = read_all("scores");
+    assert_eq!(scores.len() as u64, n);
+    let ids: HashSet<u64> = scores
+        .iter()
+        .map(|s| s["tx_id"].as_u64().unwrap())
+        .collect();
+    assert_eq!(ids.len() as u64, n);
+    for s in &scores {
+        let tx = s["tx_id"].as_u64().unwrap() as u32;
+        let score = s["score"].as_f64().unwrap();
+        assert!(
+            (score - lightgbm[&tx]).abs() < 1e-6,
+            "payment {tx}: {score}"
+        );
+        assert!(s["network"].as_f64().is_some());
+        let id = model
+            .card()
+            .created_utc
+            .clone()
+            .unwrap_or_else(|| "unknown".into());
+        assert_eq!(s["model"], id);
+    }
+
+    // and the offsets were stored once the scores were confirmed: the same
+    // group starting again finds nothing left to read
+    let again = consume(Config {
+        idle_timeout: Some(Duration::from_secs(5)),
+        ..shadow("shadow")
+    })
+    .await;
+    assert_eq!(again.processed, 0);
 }
