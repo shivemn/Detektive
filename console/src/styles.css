@@ -773,8 +773,10 @@ kbd {
   }
 
   .topbar {
-    gap: 12px;
+    gap: 6px 12px;
     padding: 6px 10px;
+    flex-wrap: wrap;
+    overflow: visible;
   }
 
   .topbar .minor,
@@ -875,6 +877,13 @@ kbd {
 
   .banner.intro {
     align-items: flex-start;
+  }
+}
+
+/* the smallest phones: the theme follows the phone's own setting */
+@media (max-width: 420px) {
+  .topbar .ghost {
+    display: none;
   }
 }
 

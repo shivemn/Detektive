@@ -216,11 +216,28 @@ export function CaseGraph({ graph, alert, highlight, theme, onAccount }: Props) 
         },
       ],
     });
-    // a small pattern is not blown up past life size
-    if (instance.zoom() > 1.4) {
-      instance.zoom(1.4);
-      instance.center();
-    }
+    // fit the picture to the box, but do not blow a small pattern up past
+    // life size
+    const fit = () => {
+      instance.resize();
+      instance.fit(undefined, 48);
+      if (instance.zoom() > 1.4) {
+        instance.zoom(1.4);
+        instance.center();
+      }
+    };
+    fit();
+    // the box can change size, or be hidden when drawn (on a phone, the
+    // alert is drawn behind the queue): fit again once it has a size
+    const box_ = box.current;
+    let seen = "";
+    const resized = new ResizeObserver(() => {
+      const size = `${box_.clientWidth}x${box_.clientHeight}`;
+      if (box_.clientWidth === 0 || size === seen) return;
+      seen = size;
+      fit();
+    });
+    resized.observe(box_);
     let pending = 0;
     const rescale = () => {
       k = 1 / Math.min(1, Math.max(instance.zoom(), 0.3));
@@ -238,6 +255,7 @@ export function CaseGraph({ graph, alert, highlight, theme, onAccount }: Props) 
     instance.on("tap", "edge", (evt) => evt.target.toggleClass("hover"));
     cy.current = instance;
     return () => {
+      resized.disconnect();
       cancelAnimationFrame(pending);
       instance.destroy();
       cy.current = null;
