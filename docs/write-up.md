@@ -95,6 +95,11 @@ A score is not a product. The rest is what lets someone use it:
   validation period, in Rust and Python with identical numbers; service level
   objectives for handling time, freshness and the API, with burn-rate alerts
   tested in promtool; Grafana dashboards for all of it.
+- **Beside a bank**: a mapping that reads any payment export (pseudonymising
+  accounts if wanted), a shadow mode that scores every payment and alerts no
+  one, a report that sets those scores against the bank's own rule alerts at
+  the same number a day, and a forwarder that sends alerts to Marble's case
+  manager.
 
 ## Where it stops working
 
@@ -133,8 +138,10 @@ does not, and shortcuts in synthetic data become blind spots.
   network so it has to learn shapes.
 - **A shadow-mode pilot**, beside the existing rules, on payments that never
   leave the institution (in India, payment data must stay in India). That is
-  the only way to know what it catches in real payments, and it is the next
-  step in this project.
+  the only way to know what it catches in real payments. The tooling for it
+  is built and tested on HI-Small ([pilot.md](pilot.md)); what it needs now
+  is a bank's payments, its rules' alerts and its analysts' verdicts, with a
+  random sample of Detektive's own alerts reviewed blind.
 
 ## Built with
 

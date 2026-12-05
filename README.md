@@ -43,19 +43,22 @@ scored in stream order with each payment seeing only the payments before it:
 - **On your machine**, the whole stack: `docker compose up -d --build`, then
   the steps under [Running it](#running-it).
 - **Beside a bank's system**: map its export, run in shadow mode, keep every
-  score: [docs/pilot.md](docs/pilot.md).
+  score, and compare with its rules at the same number of alerts a day:
+  [docs/pilot.md](docs/pilot.md). Alerts can go on to Marble's case manager:
+  [docs/marble.md](docs/marble.md).
 - **The write-up**, the whole project in one read, what worked, what did not
   and what it would take to use for real: [docs/write-up.md](docs/write-up.md).
 
-> **Status: week 23 of about 24.** Done: the data pipeline and evaluation
+> **Status: the planned work is done.** The data pipeline and evaluation
 > protocol, the stream (replayer, consumer, Redpanda), the graph engine and
 > its features, the tree models and a graph network scored in Rust with
 > explanations, storage (ClickHouse, Postgres), the analyst console, drift
 > monitoring, objectives with burn-rate alerts, load tests, robustness and
-> cross-dataset validation, the public demo, and the first half of pilot
-> readiness: a bank's own export mapped in (pseudonymised if wanted) and a
-> shadow mode that scores every payment and alerts no one. Next: comparing
-> those scores with a bank's existing rules.
+> cross-dataset validation, the public demo, and what a pilot needs: a
+> bank's export mapped in (pseudonymised if wanted), a shadow mode that
+> scores every payment and alerts no one, a comparison with the bank's rules
+> at the same daily volume, and a forwarder into Marble. What is left needs
+> a bank: its payments, its rules' alerts and its analysts' verdicts.
 
 ## Data
 
@@ -345,6 +348,33 @@ account in 25 ms and the payments around an alert in about 50 ms. Details:
   account and graph queries scanning the window, and an index by account
   took it to 55 with none. [docs/slo.md](docs/slo.md)
 
+## Beside a bank's own system
+
+Synthetic data shows the method works; only a bank's payments can show what
+it catches. [docs/pilot.md](docs/pilot.md) covers the way to find out without
+risk:
+
+- **Its data in.** A mapping file rewrites any payment export into the
+  format the engine reads, refusing values it has no mapping for, and can
+  replace account numbers with keyed hashes before the file moves.
+- **Shadow mode.** The consumer scores every payment and writes every score,
+  with the model it came from, to ClickHouse, but publishes no alert. A crash
+  can repeat a score, never skip one; on all of HI-Small that came to
+  5,078,345 scores for 5,078,345 payments.
+- **The comparison.** Each day, Detektive gets as many alerts as the bank's
+  rules raised, its highest-scored payments, and the report sets out what
+  the two lists share and what investigation found. Detektive's alerts that
+  the rules did not raise were never looked at, so a random sample goes to
+  analysts, and their verdicts become an estimate with a 95% interval. On
+  HI-Small, against a stand-in for a bank's rules, the estimate's interval
+  held the true number on every one of six samples. The stand-in rules
+  themselves catch little there, which says more about the data than about
+  rules.
+- **Alerts where analysts work.** `detektive-forward` sends alerts to
+  [Marble](https://github.com/checkmarble/marble), an open-source case
+  manager, keyed so a repeat after a crash changes nothing:
+  [docs/marble.md](docs/marble.md).
+
 ## Running it
 
 Python needs 3.10+; Rust needs a stable toolchain (`rustup`); the console needs
@@ -414,6 +444,15 @@ cd ml && python -m detektive_ml.adapters saml-d ../data/raw/SAML-D.csv ../data/r
 python -m detektive_ml.elliptic ../data/raw && cd ..
 # plant unseen laundering, score it, report what was caught (docs/robustness.md)
 cd ml && python -m detektive_ml.inject plant ../data/raw/HI-Small_Trans.csv ../data/raw/HI-Small_Patterns.txt ../data/injected ../models
+# shadow mode, then the comparison with (stand-in) rules (docs/pilot.md)
+DETEKTIVE_MODEL=/models docker compose -f compose.yaml -f deploy/pilot/compose.shadow.yaml up -d --build
+docker compose run --rm replay --speed 3600
+cd ml && python -m detektive_ml.rules ../data/raw/HI-Small_Trans.csv rule_alerts.csv \
+    --calibrate-until "2022-09-06 13:36" --from "2022-09-08 16:12" --until "2022-09-11 00:00" --outcomes-from-labels
+python -m detektive_ml.shadow_report ../data/raw/HI-Small_Trans.csv rule_alerts.csv --clickhouse http://localhost:8123 \
+    --from "2022-09-08 16:12" --until "2022-09-11 00:00" --truth --review-from-labels
+# alerts into Marble (docs/marble.md)
+MARBLE_API_KEY=... docker compose -f compose.yaml -f deploy/marble/compose.marble.yaml up -d
 ```
 
 No dataset yet? `python -m detektive_ml.synthetic sample.csv` writes a small
@@ -424,15 +463,17 @@ fake file in the same format, good enough to check the pipeline runs.
 ```
 crates/    Rust: replay (the payment stream), consumer (reads it from Redpanda),
            graph (the time-windowed graph and its features), score (runs
-           the exported trees and the graph network), store (payments and
-           alerts into ClickHouse), api (serves the console)
+           the exported trees and the graph network), store (payments,
+           alerts and shadow scores into ClickHouse), api (serves the
+           console), forward (alerts into Marble)
 console/   TypeScript: the analyst console (React)
 observability/  Prometheus config and alert rules (with promtool tests),
            Grafana provisioning and dashboards
 ml/        Python: data loading, time split, evaluation, baselines, models,
-           the graph network
+           the graph network, adapters for other data, the shadow comparison
 docs/      design notes and the evaluation protocol
-deploy/    the public demo (Caddy, setup, replay restarts) and the shadow-mode override
+deploy/    the public demo (Caddy, setup, replay restarts), and the overrides for
+           shadow mode and for sending alerts to Marble
 data/      datasets (not committed)
 models/    trained models (not committed)
 results/   one JSON file per experiment (not committed)
