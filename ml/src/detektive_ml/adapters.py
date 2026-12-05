@@ -4,6 +4,12 @@ Everything in Detektive reads IBM's eleven-column CSV: the graph engine, the
 scorer, the training code. To run it on another dataset, the dataset is
 rewritten into that format once, here, and the rest runs unchanged.
 
+A bank's own export goes through `mapped`, with a small TOML file naming its
+columns and translating its values (adapters/example-bank.toml is a worked
+example, and docs/pilot.md walks through one):
+
+    python -m detektive_ml.adapters mapped export.csv adapters/my-bank.toml out_Trans.csv
+
 SAML-D (Oztas et al., 2023) is a second anti-money-laundering simulator,
 built with specialists and independent of IBM's generator: 9.5 million
 payments over about ten months, 0.1% laundering in 17 typologies.
@@ -29,7 +35,12 @@ What changes on the way:
 from __future__ import annotations
 
 import argparse
+import hashlib
+import hmac
+import json
+import os
 import shutil
+import tomllib
 from pathlib import Path
 
 import polars as pl
@@ -125,14 +136,138 @@ def saml_d(src: Path, out: Path) -> dict:
     return stats.row(0, named=True)
 
 
+IBM_FORMATS = {"ACH", "Cheque", "Credit Card", "Cash", "Wire", "Bitcoin", "Reinvestment"}
+IBM_CURRENCIES = {
+    "US Dollar", "Euro", "UK Pound", "Yen", "Swiss Franc", "Rupee", "Yuan", "Ruble",
+    "Canadian Dollar", "Australian Dollar", "Brazil Real", "Mexican Peso", "Shekel",
+    "Saudi Riyal", "Bitcoin",
+}  # fmt: skip
+
+
+def pseudonyms(values: list[str], salt: bytes) -> dict[str, str]:
+    """Account numbers replaced by keyed hashes: the same account always gets
+    the same name, and without the salt nobody can go back."""
+    return {v: hmac.new(salt, v.encode(), hashlib.sha256).hexdigest()[:16] for v in values}
+
+
+def mapped(src: Path, mapping: Path, out: Path) -> dict:
+    """Any payment export, rewritten by a mapping file (see
+    adapters/example-bank.toml). Refuses, rather than guesses, when a value
+    has no mapping."""
+    m = tomllib.loads(mapping.read_text())
+    cols, defaults = m["columns"], m.get("defaults", {})
+    for need in ("timestamp", "sender", "receiver", "amount"):
+        if need not in cols:
+            raise SystemExit(f"{mapping}: [columns] needs '{need}'")
+    df = pl.read_csv(src, infer_schema_length=0)
+    missing = sorted({c for k, c in cols.items() if k != "timestamp_format"} - set(df.columns))
+    if missing:
+        raise SystemExit(f"{src} has no column(s) {missing}; it has {df.columns}")
+
+    def column(key: str, default: str) -> pl.Expr:
+        return pl.col(cols[key]) if key in cols else pl.lit(defaults.get(key, default))
+
+    def mapped_values(key: str, table: str, allowed: set[str], default: str) -> pl.Expr:
+        expr = column(key, default).str.strip_chars()
+        mapping_table = m.get(table, {})
+        values = set(df.select(expr.alias("v"))["v"].drop_nulls().unique().to_list())
+        unknown = sorted(v for v in values if v not in mapping_table and v not in allowed)
+        if unknown:
+            raise SystemExit(f"{src}: {key} values with no entry in [{table}]: {unknown[:20]}")
+        bad = sorted(set(mapping_table.values()) - allowed)
+        if bad:
+            raise SystemExit(f"{mapping}: [{table}] maps to names Detektive does not know: {bad}")
+        return expr.replace(mapping_table)
+
+    fmt = cols.get("timestamp_format", "%Y-%m-%d %H:%M:%S")
+    raw_ts = pl.col(cols["timestamp"]).str.strip_chars()
+    if fmt == "epoch":
+        ts = pl.from_epoch(raw_ts.cast(pl.Int64), time_unit="s")
+    elif fmt == "epoch_ms":
+        ts = pl.from_epoch(raw_ts.cast(pl.Int64), time_unit="ms")
+    else:
+        ts = raw_ts.str.strptime(pl.Datetime, fmt, strict=False)
+
+    rows = df.with_row_index("order").select(
+        "order",
+        ts.alias("ts"),
+        column("sender_bank", "0").alias("src_bank"),
+        pl.col(cols["sender"]).str.strip_chars().alias("src"),
+        column("receiver_bank", "0").alias("dst_bank"),
+        pl.col(cols["receiver"]).str.strip_chars().alias("dst"),
+        pl.col(cols["amount"]).str.replace_all(",", "").cast(pl.Float64, strict=False).alias("amount"),
+        mapped_values("currency", "currencies", IBM_CURRENCIES, "Rupee").alias("currency"),
+        mapped_values("method", "methods", IBM_FORMATS, "ACH").alias("method"),
+        (
+            column("label", "0")
+            .str.strip_chars()
+            .replace({k: str(v) for k, v in m.get("labels", {}).items()})
+            .cast(pl.Int8, strict=False)
+            if "label" in cols
+            else pl.lit(0, dtype=pl.Int8)
+        ).alias("label"),
+    )
+    dropped = {
+        "unreadable time": rows["ts"].null_count(),
+        "no sender or receiver": rows.filter(
+            pl.col("src").is_null() | pl.col("dst").is_null() | (pl.col("src") == "") | (pl.col("dst") == "")
+        ).height,
+        "unreadable amount": rows.filter(pl.col("amount").is_null() | (pl.col("amount") < 0)).height,
+        "unreadable label": rows["label"].null_count(),
+    }
+    rows = rows.drop_nulls(["ts", "src", "dst", "amount", "label"]).filter(
+        (pl.col("src") != "") & (pl.col("dst") != "") & (pl.col("amount") >= 0)
+    )
+    if m.get("privacy", {}).get("hash_accounts", False):
+        salt = os.environ.get("DETEKTIVE_SALT", "").encode()
+        if len(salt) < 16:
+            raise SystemExit("hash_accounts needs a secret of 16 or more characters in DETEKTIVE_SALT")
+        names = pseudonyms(
+            pl.concat([rows["src"], rows["dst"]]).unique().to_list(),
+            salt,
+        )
+        rows = rows.with_columns(pl.col("src").replace_strict(names), pl.col("dst").replace_strict(names))
+    amount = pl.col("amount").round(2).cast(pl.Utf8)
+    out_rows = rows.sort(["ts", "order"]).select(
+        pl.col("ts").dt.strftime("%Y/%m/%d %H:%M"),
+        "src_bank",
+        "src",
+        "dst_bank",
+        "dst",
+        amount.alias("received"),
+        pl.col("currency").alias("received_currency"),
+        amount.alias("paid"),
+        "currency",
+        "method",
+        pl.col("label").cast(pl.Utf8),
+    )
+    with open(out, "w") as f:
+        f.write(HEADER + "\n")
+        out_rows.write_csv(f, include_header=False)
+    return {
+        "read": df.height,
+        "written": out_rows.height,
+        "dropped": {k: v for k, v in dropped.items() if v},
+        "labelled": int(rows["label"].sum()),
+        "hashed": bool(m.get("privacy", {}).get("hash_accounts", False)),
+    }
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description="Rewrite other datasets in IBM's transaction format.")
     sub = p.add_subparsers(dest="dataset", required=True)
     s = sub.add_parser("saml-d", help="SAML-D.csv from Kaggle")
     s.add_argument("src", type=Path)
     s.add_argument("out", type=Path)
+    b = sub.add_parser("mapped", help="any CSV export, with a mapping file")
+    b.add_argument("src", type=Path)
+    b.add_argument("mapping", type=Path, help="a TOML mapping, like adapters/example-bank.toml")
+    b.add_argument("out", type=Path)
     args = p.parse_args()
-    print(saml_d(args.src, args.out))
+    if args.dataset == "saml-d":
+        print(saml_d(args.src, args.out))
+    else:
+        print(json.dumps(mapped(args.src, args.mapping, args.out), indent=2))
 
 
 if __name__ == "__main__":

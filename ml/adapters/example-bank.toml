@@ -1,0 +1,55 @@
+# How one bank's payment export maps onto Detektive's format, for
+#   python -m detektive_ml.adapters mapped export.csv adapters/example-bank.toml out_Trans.csv
+#
+# The export this example is for has a row per payment like:
+#   txn_time,debit_account,debit_ifsc,credit_account,credit_ifsc,amount,ccy,channel,str_filed
+#   2026-11-03 14:02:51,50100234112,HDFC0001234,912010044551,UTIB0000456,"49,000.00",INR,UPI,N
+#
+# Copy it, change the column names and values to your export's, and run it.
+# Values with no mapping stop the run with a list of them: nothing is guessed.
+
+[columns]
+timestamp = "txn_time"
+timestamp_format = "%Y-%m-%d %H:%M:%S"  # or "epoch", "epoch_ms"
+sender = "debit_account"
+sender_bank = "debit_ifsc"              # leave out to put everyone in one bank
+receiver = "credit_account"
+receiver_bank = "credit_ifsc"
+amount = "amount"                       # thousands separators are removed
+currency = "ccy"                        # leave out if every payment is in rupees
+method = "channel"
+label = "str_filed"                     # optional: what is already known to be suspicious
+
+[defaults]
+currency = "Rupee"
+
+# The bank's payment channels onto the seven payment methods Detektive knows
+# (ACH, Wire, Cheque, Cash, Credit Card, Bitcoin, Reinvestment). Models are
+# retrained on the bank's own data, so what matters is that different
+# channels stay different; the closest meaning is a courtesy.
+[methods]
+UPI = "ACH"
+IMPS = "ACH"
+NEFT = "Wire"
+RTGS = "Wire"
+CHEQUE = "Cheque"
+CASH = "Cash"
+CARD = "Credit Card"
+NACH = "Reinvestment"
+
+[currencies]
+INR = "Rupee"
+USD = "US Dollar"
+EUR = "Euro"
+GBP = "UK Pound"
+
+# Label values onto 1 (suspicious) and 0 (not known to be)
+[labels]
+Y = 1
+N = 0
+
+# Replace account numbers with keyed hashes before the file leaves the bank:
+# the same account always gets the same name, and without the secret in
+# DETEKTIVE_SALT (16 or more characters) nobody can go back to the number.
+[privacy]
+hash_accounts = true
