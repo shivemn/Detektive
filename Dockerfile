@@ -1,6 +1,7 @@
 # One image with every binary: detektive-consumer (the default),
-# detektive-replay (built with Redpanda support), detektive-store and
-# detektive-api, plus the built analyst console that detektive-api serves.
+# detektive-replay (built with Redpanda support), detektive-store,
+# detektive-api and detektive-forward, plus the built analyst console that
+# detektive-api serves.
 #
 #   docker build -t detektive:dev .
 #
@@ -27,16 +28,22 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
     cargo build --release --locked \
         -p detektive-consumer -p detektive-replay -p detektive-store -p detektive-api \
-        --features detektive-replay/kafka \
+        -p detektive-forward --features detektive-replay/kafka \
  && cp target/release/detektive-consumer target/release/detektive-replay \
-       target/release/detektive-store target/release/detektive-api /usr/local/bin/
+       target/release/detektive-store target/release/detektive-api \
+       target/release/detektive-forward /usr/local/bin/
 
 # Run stage: the binaries only need libc, libm and libgcc_s, which the slim
-# image already has.
+# image already has, and the forwarder needs CA certificates to reach a case
+# manager over HTTPS.
 FROM debian:bookworm-slim
-RUN useradd --system --uid 10001 --no-create-home detektive
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates \
+ && rm -rf /var/lib/apt/lists/* \
+ && useradd --system --uid 10001 --no-create-home detektive
 COPY --from=build /usr/local/bin/detektive-consumer /usr/local/bin/detektive-replay \
-     /usr/local/bin/detektive-store /usr/local/bin/detektive-api /usr/local/bin/
+     /usr/local/bin/detektive-store /usr/local/bin/detektive-api \
+     /usr/local/bin/detektive-forward /usr/local/bin/
 COPY --from=console /console/dist /usr/share/detektive/console
 USER detektive
 EXPOSE 9898 9897 8090
