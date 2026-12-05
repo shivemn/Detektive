@@ -85,6 +85,7 @@ async fn payments_into_clickhouse() {
         group: "store-load".into(),
         payments: "payments".into(),
         alerts: "alerts".into(),
+        scores: None,
         batch: 10_000,
         linger: Duration::from_secs(1),
         idle: Some(Duration::from_secs(10)),

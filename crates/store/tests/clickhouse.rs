@@ -139,6 +139,7 @@ async fn reads_the_topics_and_commits_after_writing() {
     let cluster = MockCluster::new(1).unwrap();
     cluster.create_topic("payments", 3, 1).unwrap();
     cluster.create_topic("alerts", 1, 1).unwrap();
+    cluster.create_topic("scores", 2, 1).unwrap();
     let brokers = cluster.bootstrap_servers();
 
     let producer: BaseProducer = ClientConfig::new()
@@ -160,6 +161,25 @@ async fn reads_the_topics_and_commits_after_writing() {
             .send(BaseRecord::<(), _>::to("alerts").payload(line))
             .unwrap();
     }
+    // a shadow consumer's scores: one per payment, plus one that is not a
+    // probability
+    for t in data.transactions.iter().take(1500) {
+        let score = format!(
+            r#"{{"tx_id":{},"score":{},"network":null,"model":"m1"}}"#,
+            t.tx_id,
+            f64::from(t.tx_id % 100) / 100.0
+        );
+        producer
+            .send(BaseRecord::<(), _>::to("scores").payload(&score))
+            .unwrap();
+        producer.poll(Duration::ZERO);
+    }
+    producer
+        .send(
+            BaseRecord::<(), _>::to("scores")
+                .payload(r#"{"tx_id":1,"score":2.0,"network":null,"model":"m1"}"#),
+        )
+        .unwrap();
     for bad in ["not json", r#"{"tx_id":1}"#] {
         producer
             .send(BaseRecord::<(), _>::to("payments").payload(bad))
@@ -172,6 +192,7 @@ async fn reads_the_topics_and_commits_after_writing() {
         group: "store-test".into(),
         payments: "payments".into(),
         alerts: "alerts".into(),
+        scores: Some("scores".into()),
         batch: 400,
         linger: Duration::from_millis(200),
         idle: Some(Duration::from_secs(8)),
@@ -183,6 +204,9 @@ async fn reads_the_topics_and_commits_after_writing() {
     assert_eq!(count(&ch, "payments").await, 1500);
     assert_eq!(count(&ch, "alerts").await, 25);
     assert_eq!(metrics.bad.with_label_values(&["payments"]).get(), 2);
+    assert_eq!(count(&ch, "scores").await, 1500);
+    assert_eq!(metrics.bad.with_label_values(&["scores"]).get(), 1);
+    assert_eq!(metrics.rows.with_label_values(&["scores"]).get(), 1500);
     let written = metrics.rows.with_label_values(&["payments"]).get();
     assert_eq!(written, 1500);
     // every batch reports how stale its oldest row was when it landed

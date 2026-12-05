@@ -58,6 +58,11 @@ enum Command {
         #[arg(long, default_value = "alerts")]
         alerts_topic: String,
 
+        /// Also store every payment's score from this topic, written by a
+        /// consumer in shadow mode
+        #[arg(long)]
+        scores_topic: Option<String>,
+
         /// Write a batch once it holds this many rows
         #[arg(long, default_value_t = 10_000)]
         batch: usize,
@@ -120,6 +125,7 @@ async fn main() -> Result<()> {
             group,
             payments_topic,
             alerts_topic,
+            scores_topic,
             batch,
             linger_ms,
             idle_secs,
@@ -135,6 +141,7 @@ async fn main() -> Result<()> {
                 group,
                 payments: payments_topic,
                 alerts: alerts_topic,
+                scores: scores_topic,
                 batch,
                 linger: Duration::from_millis(linger_ms),
                 idle: idle_secs.map(Duration::from_secs),

@@ -17,9 +17,9 @@ use rdkafka::consumer::{CommitMode, Consumer, StreamConsumer};
 use rdkafka::{ClientConfig, Message, Offset, Timestamp, TopicPartitionList};
 use tracing::{info, warn};
 
-use crate::db::{insert_alerts, insert_payments};
+use crate::db::{insert_alerts, insert_payments, insert_scores};
 use crate::metrics::Metrics;
-use crate::rows::{AlertRow, PaymentRow};
+use crate::rows::{AlertRow, PaymentRow, ScoreRow};
 
 #[derive(Debug, Clone)]
 pub struct Topics {
@@ -27,6 +27,9 @@ pub struct Topics {
     pub group: String,
     pub payments: String,
     pub alerts: String,
+    /// Every payment's score, from a consumer in shadow mode. `None` does not
+    /// read it.
+    pub scores: Option<String>,
     /// Write a batch once it holds this many rows...
     pub batch: usize,
     /// ...or once its first row has waited this long.
@@ -39,6 +42,7 @@ pub struct Topics {
 struct Batch {
     payments: Vec<PaymentRow>,
     alerts: Vec<AlertRow>,
+    scores: Vec<ScoreRow>,
     /// Highest offset seen per (topic, partition), committed after a write.
     offsets: HashMap<(String, i32), i64>,
     started: Option<Instant>,
@@ -48,7 +52,7 @@ struct Batch {
 
 impl Batch {
     fn len(&self) -> usize {
-        self.payments.len() + self.alerts.len()
+        self.payments.len() + self.alerts.len() + self.scores.len()
     }
 }
 
@@ -60,10 +64,10 @@ pub async fn run(t: Topics, client: Client, metrics: Arc<Metrics>) -> Result<()>
         .set("auto.offset.reset", "earliest")
         .create()
         .context("creating the Kafka consumer")?;
-    consumer
-        .subscribe(&[&t.payments, &t.alerts])
-        .context("subscribing")?;
-    info!(payments = %t.payments, alerts = %t.alerts, group = %t.group, "reading");
+    let mut topics = vec![t.payments.as_str(), t.alerts.as_str()];
+    topics.extend(t.scores.as_deref());
+    consumer.subscribe(&topics).context("subscribing")?;
+    info!(payments = %t.payments, alerts = %t.alerts, scores = ?t.scores, group = %t.group, "reading");
 
     let mut batch = Batch::default();
     let mut last_message = Instant::now();
@@ -84,6 +88,8 @@ pub async fn run(t: Topics, client: Client, metrics: Arc<Metrics>) -> Result<()>
                 let payload = m.payload().unwrap_or_default();
                 let parsed = if m.topic() == t.payments {
                     PaymentRow::from_json(payload).map(|r| batch.payments.push(r))
+                } else if t.scores.as_deref() == Some(m.topic()) {
+                    ScoreRow::from_json(payload).map(|r| batch.scores.push(r))
                 } else {
                     AlertRow::from_json(payload).map(|r| batch.alerts.push(r))
                 };
@@ -120,6 +126,7 @@ async fn flush(
     let clock = Instant::now();
     insert_payments(client, &b.payments).await?;
     insert_alerts(client, &b.alerts).await?;
+    insert_scores(client, &b.scores).await?;
     m.insert_seconds.observe(clock.elapsed().as_secs_f64());
     if let Some(oldest) = b.oldest_ms {
         let now = SystemTime::now()
@@ -134,6 +141,11 @@ async fn flush(
     m.rows
         .with_label_values(&["alerts"])
         .inc_by(b.alerts.len() as u64);
+    if !b.scores.is_empty() {
+        m.rows
+            .with_label_values(&["scores"])
+            .inc_by(b.scores.len() as u64);
+    }
 
     let mut tpl = TopicPartitionList::new();
     for ((topic, partition), offset) in &b.offsets {

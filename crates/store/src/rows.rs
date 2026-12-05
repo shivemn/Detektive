@@ -276,3 +276,28 @@ mod tests {
         assert_eq!(pattern(0, 2, 9, 9), "none");
     }
 }
+
+/// One payment's score, written by a consumer in shadow mode (or any
+/// consumer given a scores topic). Kept for every payment, so a pilot can be
+/// compared with an existing system at any threshold afterwards.
+#[derive(Debug, Clone, PartialEq, Row, Serialize, Deserialize)]
+pub struct ScoreRow {
+    pub tx_id: u32,
+    /// The model that scored it: its card's training time.
+    pub model: String,
+    pub score: f64,
+    /// The graph network's score, when it ran.
+    pub network: Option<f64>,
+}
+
+impl ScoreRow {
+    pub fn from_json(bytes: &[u8]) -> Result<Self> {
+        let r: Self = serde_json::from_slice(bytes).context("not a score")?;
+        anyhow::ensure!(
+            (0.0..=1.0).contains(&r.score),
+            "score {} is not a probability",
+            r.score
+        );
+        Ok(r)
+    }
+}

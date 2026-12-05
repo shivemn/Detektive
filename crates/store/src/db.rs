@@ -4,7 +4,7 @@
 use anyhow::{Context, Result};
 use clickhouse::Client;
 
-use crate::rows::{AlertRow, PaymentRow};
+use crate::rows::{AlertRow, PaymentRow, ScoreRow};
 
 /// Where ClickHouse is.
 #[derive(Debug, Clone)]
@@ -33,7 +33,7 @@ impl ClickHouse {
 /// row once ClickHouse merges, and reads that must not double count use
 /// `FINAL`. `stored_at` says when a row arrived, which is how the API finds
 /// new alerts for the live queue.
-pub const TABLES: [&str; 2] = [
+pub const TABLES: [&str; 3] = [
     "CREATE TABLE IF NOT EXISTS payments (
         tx_id UInt32,
         ts DateTime('UTC'),
@@ -77,6 +77,16 @@ pub const TABLES: [&str; 2] = [
         stored_at DateTime64(3, 'UTC') DEFAULT now64(3)
     ) ENGINE = ReplacingMergeTree
     ORDER BY tx_id",
+    // every payment's score, from a consumer in shadow mode; one model's
+    // scores together, so comparing two models reads two ranges
+    "CREATE TABLE IF NOT EXISTS scores (
+        tx_id UInt32,
+        model LowCardinality(String),
+        score Float64,
+        network Nullable(Float64),
+        stored_at DateTime64(3, 'UTC') DEFAULT now64(3)
+    ) ENGINE = ReplacingMergeTree
+    ORDER BY (model, tx_id)",
 ];
 
 /// Payments by account. `payments` is ordered by time, which suits the queue
@@ -158,6 +168,17 @@ pub async fn insert_payments(client: &Client, rows: &[PaymentRow]) -> Result<()>
         insert.write(r).await?;
     }
     insert.end().await.context("inserting payments")
+}
+
+pub async fn insert_scores(client: &Client, rows: &[ScoreRow]) -> Result<()> {
+    if rows.is_empty() {
+        return Ok(());
+    }
+    let mut insert = client.insert::<ScoreRow>("scores").await?;
+    for r in rows {
+        insert.write(r).await?;
+    }
+    insert.end().await.context("inserting scores")
 }
 
 pub async fn insert_alerts(client: &Client, rows: &[AlertRow]) -> Result<()> {
