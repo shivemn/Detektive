@@ -57,6 +57,10 @@ cargo run --release -p detektive-store -- load \
   payment. Rows written twice merge into one, and reads that must not double
   count use `FINAL`. The tests write the alerts twice and check that the count
   does not move.
+- **Every score, in shadow mode.** With `--scores-topic scores`, the store
+  also keeps one row per payment and model in a `scores` table, written by a
+  consumer running with `--shadow` ([pilot.md](pilot.md)). It is ordered by
+  model, then payment, so comparing two models reads two ranges.
 - **Bad messages** are counted (`detektive_store_bad_messages_total`), logged
   and skipped. The consumer already sends unreadable payments to the
   dead-letter topic, so the store does not keep a second copy.

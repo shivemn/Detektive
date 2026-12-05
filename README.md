@@ -42,16 +42,20 @@ scored in stream order with each payment seeing only the payments before it:
   on one free server. How to run it: [docs/demo.md](docs/demo.md).
 - **On your machine**, the whole stack: `docker compose up -d --build`, then
   the steps under [Running it](#running-it).
+- **Beside a bank's system**: map its export, run in shadow mode, keep every
+  score: [docs/pilot.md](docs/pilot.md).
 - **The write-up**, the whole project in one read, what worked, what did not
   and what it would take to use for real: [docs/write-up.md](docs/write-up.md).
 
-> **Status: week 22 of about 24.** Done: the data pipeline and evaluation
+> **Status: week 23 of about 24.** Done: the data pipeline and evaluation
 > protocol, the stream (replayer, consumer, Redpanda), the graph engine and
 > its features, the tree models and a graph network scored in Rust with
 > explanations, storage (ClickHouse, Postgres), the analyst console, drift
 > monitoring, objectives with burn-rate alerts, load tests, robustness and
-> cross-dataset validation, and the public demo's setup. Next: pilot
-> readiness, a watch-only mode beside a bank's existing rules.
+> cross-dataset validation, the public demo, and the first half of pilot
+> readiness: a bank's own export mapped in (pseudonymised if wanted) and a
+> shadow mode that scores every payment and alerts no one. Next: comparing
+> those scores with a bank's existing rules.
 
 ## Data
 
@@ -428,7 +432,7 @@ observability/  Prometheus config and alert rules (with promtool tests),
 ml/        Python: data loading, time split, evaluation, baselines, models,
            the graph network
 docs/      design notes and the evaluation protocol
-deploy/    the public demo: compose override, Caddy, setup and replay scripts
+deploy/    the public demo (Caddy, setup, replay restarts) and the shadow-mode override
 data/      datasets (not committed)
 models/    trained models (not committed)
 results/   one JSON file per experiment (not committed)
