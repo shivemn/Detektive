@@ -1,0 +1,26 @@
+# Shadow mode: Detektive beside a bank's existing system, observing only.
+# On top of the base stack, from the repository root:
+#
+#   docker compose -f compose.yaml -f deploy/pilot/compose.shadow.yaml up -d --build
+#
+# The consumer scores every payment and writes every score to the `scores`
+# topic, which the store keeps in ClickHouse, but publishes no alerts: nothing
+# reaches an analyst, and nothing goes back to the bank. The scores are what
+# the comparison with the existing rules is made from. Needs a model
+# (DETEKTIVE_MODEL); docs/pilot.md has the rest.
+
+services:
+  consumer:
+    command:
+      - --brokers
+      - redpanda:9092
+      - --metrics-addr
+      - 0.0.0.0:9898
+      - --model
+      - ${DETEKTIVE_MODEL:?shadow mode scores every payment, so set DETEKTIVE_MODEL}
+      - --network
+      - ${DETEKTIVE_NETWORK:-none}
+      - --shadow
+
+  store:
+    command: ["run", "--brokers", "redpanda:9092", "--scores-topic", "scores"]
