@@ -39,6 +39,8 @@ export function Side({ alert, analyst, busy, error, hovered, onHover, onVerdict,
               className={hovered === r.feature ? "on" : ""}
               onMouseEnter={() => onHover(r.feature)}
               onMouseLeave={() => onHover(null)}
+              // a tap does the same on a touch screen
+              onClick={() => onHover(hovered === r.feature ? null : r.feature)}
               title={`${r.log_odds >= 0 ? "Raised" : "Lowered"} the score by ${Math.abs(r.log_odds).toFixed(2)} in log-odds`}
             >
               <span>{r.text}</span>
@@ -51,7 +53,7 @@ export function Side({ alert, analyst, busy, error, hovered, onHover, onVerdict,
             </li>
           ))}
         </ul>
-        {reasons.length > 0 && <p className="faint">Hover a reason to see the payments it is about.</p>}
+        {reasons.length > 0 && <p className="faint">Point at a reason, or tap it, to see the payments it is about.</p>}
       </section>
 
       <section>
@@ -94,7 +96,7 @@ export function Side({ alert, analyst, busy, error, hovered, onHover, onVerdict,
                 setNote("");
               }}
             >
-              {label} <kbd>{key}</kbd>
+              <span>{label}</span> <kbd>{key}</kbd>
             </button>
           ))}
         </div>

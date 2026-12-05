@@ -88,9 +88,9 @@ export function CaseView({ alert, graph, highlight, theme, onAccount }: Props) {
               <th>From</th>
               <th>To</th>
               <th className="r">Rupees</th>
-              <th className="r">Original</th>
+              <th className="r extra">Original</th>
               <th>Method</th>
-              <th>Before this alert</th>
+              <th className="extra">Before this alert</th>
             </tr>
           </thead>
           <tbody>
@@ -100,9 +100,9 @@ export function CaseView({ alert, graph, highlight, theme, onAccount }: Props) {
                 <td className="num">{account(e.src)}</td>
                 <td className="num">{account(e.dst)}</td>
                 <td className="num r">{inr(e.amount_inr)}</td>
-                <td className="num r muted">{money(e.amount, e.currency)}</td>
+                <td className="num r muted extra">{money(e.amount, e.currency)}</td>
                 <td>{paymentFormat(e.format)}</td>
-                <td className="muted">{e.alert ? "this payment" : before(e.ts, alert.ts)}</td>
+                <td className="muted extra">{e.alert ? "this payment" : before(e.ts, alert.ts)}</td>
               </tr>
             ))}
           </tbody>

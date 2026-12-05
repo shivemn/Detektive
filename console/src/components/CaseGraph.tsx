@@ -49,6 +49,10 @@ function bundles(g: Graph): Bundle[] {
   return [...out.values()];
 }
 
+/// More payments in the pattern than this, and their labels show only when
+/// pointed at: a fan of twenty labels on top of each other reads as none.
+const LABELLED = 8;
+
 function css(name: string): string {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 }
@@ -67,13 +71,19 @@ export function CaseGraph({ graph, alert, highlight, theme, onAccount }: Props) 
     if (!box.current) return;
     const pos = layout(graph, alert);
     const hue = css(`--p-${alert.pattern}`) || css("--p-none");
+    const all = bundles(graph);
+    const quiet = all.filter((b) => b.pattern && !b.alert).length > LABELLED;
+    // a large pattern is drawn zoomed out; text is scaled back up by this
+    // much so it stays readable, whatever the zoom
+    let k = 1;
+    const px = (size: number) => () => size * k;
     const elements: ElementDefinition[] = [
       ...graph.nodes.map((n) => ({
         data: { id: `a${n.id}`, account: n.id, label: account(n.id), role: n.role },
         position: pos.get(n.id),
         classes: n.role,
       })),
-      ...bundles(graph).map((b) => ({
+      ...all.map((b) => ({
         data: {
           id: `p${b.txs[0]}`,
           txs: b.txs,
@@ -85,7 +95,7 @@ export function CaseGraph({ graph, alert, highlight, theme, onAccount }: Props) 
               : `${b.txs.length}× · ${inrShort(b.inr)}`,
           width: b.pattern ? 2.6 + Math.min(3, Math.log2(b.txs.length)) : 1.2,
         },
-        classes: [b.alert ? "alert" : "", b.pattern ? "pattern" : "faded"].join(" "),
+        classes: [b.alert ? "alert" : "", b.pattern ? "pattern" : "faded", quiet && !b.alert ? "quiet" : ""].join(" "),
       })),
     ];
     const ink = css("--ink");
@@ -110,7 +120,7 @@ export function CaseGraph({ graph, alert, highlight, theme, onAccount }: Props) 
             height: 18,
             label: "data(label)",
             "font-family": "ui-monospace, Menlo, Consolas, monospace",
-            "font-size": 10,
+            "font-size": px(11),
             color: ink2,
             "text-valign": "bottom",
             "text-margin-y": 4,
@@ -124,7 +134,7 @@ export function CaseGraph({ graph, alert, highlight, theme, onAccount }: Props) 
             "border-width": 3,
             "border-color": hue,
             color: ink,
-            "font-size": 11,
+            "font-size": px(12.5),
             "font-weight": "bold",
           },
         },
@@ -150,7 +160,7 @@ export function CaseGraph({ graph, alert, highlight, theme, onAccount }: Props) 
             "target-arrow-color": hue,
             opacity: 1,
             label: "data(label)",
-            "font-size": 10,
+            "font-size": px(11.5),
             "font-family": "ui-monospace, Menlo, Consolas, monospace",
             color: ink,
             "text-background-color": panel,
@@ -170,6 +180,7 @@ export function CaseGraph({ graph, alert, highlight, theme, onAccount }: Props) 
             "font-weight": "bold",
           },
         },
+        { selector: "edge.pattern.quiet", style: { label: "" } },
         { selector: "edge.dim", style: { opacity: 0.12, label: "" } },
         { selector: "node.dim", style: { opacity: 0.3 } },
         {
@@ -178,7 +189,8 @@ export function CaseGraph({ graph, alert, highlight, theme, onAccount }: Props) 
             opacity: 1,
             width: 3.4,
             label: "data(label)",
-            "font-size": 10,
+            "font-size": px(11.5),
+            "font-family": "ui-monospace, Menlo, Consolas, monospace",
             color: ink,
             "text-background-color": panel,
             "text-background-opacity": 0.9,
@@ -187,14 +199,46 @@ export function CaseGraph({ graph, alert, highlight, theme, onAccount }: Props) 
             "z-index": 20,
           },
         },
-        { selector: "edge.faded:active, edge.faded.hover", style: { opacity: 1, label: "data(label)", "font-size": 10, color: ink } },
+        {
+          selector: "edge.hover",
+          style: {
+            opacity: 1,
+            label: "data(label)",
+            "font-size": px(11.5),
+            "font-family": "ui-monospace, Menlo, Consolas, monospace",
+            color: ink,
+            "text-background-color": panel,
+            "text-background-opacity": 0.9,
+            "text-background-padding": "2px",
+            "text-rotation": "autorotate",
+            "z-index": 30,
+          },
+        },
       ],
+    });
+    // a small pattern is not blown up past life size
+    if (instance.zoom() > 1.4) {
+      instance.zoom(1.4);
+      instance.center();
+    }
+    let pending = 0;
+    const rescale = () => {
+      k = 1 / Math.min(1, Math.max(instance.zoom(), 0.3));
+      instance.style().update();
+    };
+    rescale();
+    instance.on("zoom", () => {
+      cancelAnimationFrame(pending);
+      pending = requestAnimationFrame(rescale);
     });
     instance.on("tap", "node", (evt) => opened.current(evt.target.data("account")));
     instance.on("mouseover", "edge", (evt) => evt.target.addClass("hover"));
     instance.on("mouseout", "edge", (evt) => evt.target.removeClass("hover"));
+    // no pointer to rest on a touch screen: a tap shows a payment's label
+    instance.on("tap", "edge", (evt) => evt.target.toggleClass("hover"));
     cy.current = instance;
     return () => {
+      cancelAnimationFrame(pending);
       instance.destroy();
       cy.current = null;
     };

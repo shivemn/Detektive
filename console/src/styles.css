@@ -110,10 +110,12 @@ textarea {
   color: var(--ink-3);
 }
 
-/* the frame: a bar on top, three panes below */
+/* the frame: a bar on top, three panes below. The single column may not
+   grow past the window, however wide the bar's contents are. */
 .app {
   display: grid;
   grid-template-rows: auto 1fr;
+  grid-template-columns: minmax(0, 1fr);
   height: 100%;
 }
 
@@ -132,6 +134,16 @@ textarea {
 
 .pane:last-child {
   border-right: 0;
+}
+
+.case-pane {
+  overflow: hidden;
+}
+
+/* only on a phone, where the queue and the alert take turns */
+.back,
+.phone-only {
+  display: none;
 }
 
 .pane-title {
@@ -256,6 +268,7 @@ textarea {
 /* queue */
 .filters {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
   padding: 10px 12px;
   border-bottom: 1px solid var(--line);
@@ -402,7 +415,8 @@ textarea {
 
 .case-head {
   display: flex;
-  gap: 18px;
+  flex-wrap: wrap;
+  gap: 10px 18px;
   align-items: flex-start;
   padding: 12px 16px;
   border-bottom: 1px solid var(--line);
@@ -578,6 +592,10 @@ tr.hit td {
   padding: 7px 4px;
   cursor: pointer;
   font-weight: 600;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
 }
 
 .verdicts button:hover:not(:disabled) {
@@ -684,9 +702,179 @@ kbd {
   color: var(--ink-2);
 }
 
-@media (max-width: 1100px) {
+.banner.intro {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  background: var(--selected);
+  color: var(--ink);
+}
+
+.banner.intro button {
+  flex: none;
+}
+
+/* narrower screens: the pattern counts in the bar repeat the queue's
+   filter, so they go first; then the side panes narrow */
+@media (max-width: 1560px) {
+  .topbar .mix {
+    display: none;
+  }
+
   .panes {
-    grid-template-columns: 320px minmax(0, 1fr) 300px;
+    grid-template-columns: 340px minmax(0, 1fr) 320px;
+  }
+}
+
+@media (max-width: 1400px) {
+  .timeline .extra {
+    display: none;
+  }
+}
+
+@media (max-width: 1250px) {
+  .topbar {
+    gap: 14px;
+  }
+
+  .panes {
+    grid-template-columns: 300px minmax(0, 1fr) 290px;
+  }
+
+  .row {
+    grid-template-columns: 60px 1fr auto;
+    gap: 2px 8px;
+  }
+}
+
+@media (max-width: 1100px) and (min-width: 761px) {
+  .panes {
+    grid-template-columns: 270px minmax(0, 1fr) 270px;
+  }
+}
+
+/* a phone: one pane at a time, the page scrolls as a whole */
+@media (max-width: 760px) {
+  html,
+  body,
+  #root {
+    height: auto;
+  }
+
+  .app {
+    display: block;
+    height: auto;
+  }
+
+  .app > div:first-child {
+    position: sticky;
+    top: 0;
+    z-index: 5;
+  }
+
+  .topbar {
+    gap: 12px;
+    padding: 6px 10px;
+  }
+
+  .topbar .minor,
+  .keys,
+  .keys-hint,
+  .wide-only,
+  kbd {
+    display: none;
+  }
+
+  .phone-only {
+    display: inline;
+  }
+
+  .analyst .muted {
+    display: none;
+  }
+
+  .analyst input {
+    width: 64px;
+  }
+
+  .panes {
+    display: block;
+  }
+
+  .pane {
+    overflow: visible;
+    border-right: 0;
+  }
+
+  .panes[data-view="queue"] > main,
+  .panes[data-view="queue"] > aside,
+  .panes[data-view="alert"] > nav {
+    display: none;
+  }
+
+  /* the alert reads top to bottom: what it is, the picture, why and the
+     decision, and only then every payment of the pattern */
+  .panes[data-view="alert"] {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .panes[data-view="alert"] > main,
+  .panes[data-view="alert"] .case {
+    display: contents;
+  }
+
+  .back { order: 1; align-self: flex-start; }
+  .case-head { order: 2; }
+  .graph-wrap { order: 3; height: 360px; background: var(--bg); }
+  .panes[data-view="alert"] > aside { order: 4; }
+  .timeline { order: 5; }
+
+  .filters {
+    top: auto;
+    position: static;
+  }
+
+  .back {
+    display: block;
+    margin: 10px 12px 0;
+  }
+
+  .case {
+    height: auto;
+    grid-template-rows: auto 360px auto;
+  }
+
+  .case-head {
+    padding: 10px 12px;
+  }
+
+  .legend {
+    flex-wrap: wrap;
+    gap: 4px 10px;
+    right: 12px;
+  }
+
+  .legend .faint {
+    display: none;
+  }
+
+  .timeline {
+    max-height: none;
+    overflow-x: auto;
+    padding: 8px 12px 12px;
+  }
+
+  aside.pane {
+    border-top: 1px solid var(--line);
+  }
+
+  .verdicts button {
+    padding: 10px 4px;
+  }
+
+  .banner.intro {
+    align-items: flex-start;
   }
 }
 

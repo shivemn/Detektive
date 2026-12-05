@@ -97,6 +97,8 @@ export interface Overview {
   cases: Partial<Record<Status, number>>;
   /// The API refuses decisions: a public demo.
   read_only?: boolean;
+  /// A recorded demo holds only some of the alerts: how many.
+  sample?: number;
 }
 
 export interface Account {

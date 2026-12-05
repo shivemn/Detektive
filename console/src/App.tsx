@@ -41,8 +41,13 @@ const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 /// The analyst's loop: pick an alert, read why it fired and how the money
 /// moved, decide, next. Everything stays on one screen.
 export function App({ source }: { source: Source }) {
+  const visitor = source.demo || source.local === true;
   const [theme, setTheme] = useState(initialTheme);
-  const [analyst, setAnalyst] = useState(() => remembered("analyst") ?? "");
+  // on a demo nothing is stored, so a visitor can decide without a name
+  const [analyst, setAnalyst] = useState(() => remembered("analyst") ?? (visitor ? "Guest" : ""));
+  const [intro, setIntro] = useState(() => visitor && remembered("intro") !== "seen");
+  // on a phone the queue and the alert take turns on the screen
+  const [view, setView] = useState<"queue" | "alert">("queue");
   const [overview, setOverview] = useState<Overview | null>(null);
   const [query, setQuery] = useState<QueueQuery>({ status: "open", pattern: "" });
   const [rows, setRows] = useState<QueueRow[]>([]);
@@ -119,7 +124,7 @@ export function App({ source }: { source: Source }) {
     setLive(true);
     const stop = source.live((a) => {
       const row: QueueRow = { ...a, status: "open", assignee: null };
-      setOverview((o) => (o ? { ...o, alerts: o.alerts + 1 } : o));
+      setOverview((o) => (o ? (o.sample != null ? { ...o, sample: o.sample + 1 } : { ...o, alerts: o.alerts + 1 }) : o));
       if (!matches(queryRef.current, row)) return;
       setRows((r) => (r.some((x) => x.tx_id === row.tx_id) ? r : [...r, row].sort((x, y) => y.score - x.score)));
       setFresh((f) => new Set(f).add(row.tx_id));
@@ -220,6 +225,16 @@ export function App({ source }: { source: Source }) {
     return () => window.removeEventListener("keydown", onKey);
   }, [move, decide, take]);
 
+  const open = useCallback((id: number) => {
+    setSelected(id);
+    setView("alert");
+  }, []);
+
+  const closeIntro = () => {
+    setIntro(false);
+    remember("intro", "seen");
+  };
+
   const highlight = useMemo(
     () => (hovered && graph && alert ? edgesForReason(hovered, graph, alert) : null),
     [hovered, graph, alert],
@@ -249,13 +264,37 @@ export function App({ source }: { source: Source }) {
             scored by Detektive as it arrives. Your decisions stay in this browser; nothing you do here is stored.
           </div>
         )}
+        {intro && (
+          <div className="banner intro">
+            <span>
+              <b>How to use it.</b> Each row in the queue is a payment Detektive flagged, riskiest first.{" "}
+              <span className="wide-only">
+                Open one: the middle shows how the money moved around it, the right says why it was flagged.
+              </span>
+              <span className="phone-only">
+                Tap one to see how the money moved around it and why it was flagged.
+              </span>{" "}
+              Then decide whether it looks like laundering.
+              <span className="keys-hint">
+                {" "}Keys: <kbd>J</kbd> <kbd>K</kbd> next and previous, <kbd>G</kbd> genuine, <kbd>F</kbd> false
+                alarm, <kbd>N</kbd> needs more.
+              </span>
+            </span>
+            <button className="ghost" onClick={closeIntro}>
+              Got it
+            </button>
+          </div>
+        )}
         {loadError && <div className="banner error">{loadError}</div>}
       </div>
-      <div className="panes">
+      <div className="panes" data-view={view}>
         <nav className="pane">
-          <Queue rows={rows} selected={selected} fresh={fresh} query={query} onQuery={setQuery} onSelect={setSelected} />
+          <Queue rows={rows} selected={selected} fresh={fresh} query={query} onQuery={setQuery} onSelect={open} />
         </nav>
-        <main className="pane" style={{ overflow: "hidden" }}>
+        <main className="pane case-pane">
+          <button className="ghost back" onClick={() => setView("queue")}>
+            ← All alerts
+          </button>
           {alert ? (
             <CaseView alert={alert} graph={graph} highlight={highlight} theme={theme} onAccount={setAccountId} />
           ) : (
@@ -285,7 +324,7 @@ export function App({ source }: { source: Source }) {
           onAlert={(id) => {
             setAccountId(null);
             setQuery((q) => ({ ...q, status: "all", pattern: "" }));
-            setSelected(id);
+            open(id);
           }}
         />
       )}

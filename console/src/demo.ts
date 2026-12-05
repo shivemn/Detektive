@@ -43,7 +43,7 @@ export async function demoSource(): Promise<Source> {
 
   return {
     demo: true,
-    overview: async () => ({ ...snap.overview, alerts: snap.overview.alerts, cases: counts() }),
+    overview: async () => ({ ...snap.overview, sample: queue.length, cases: counts() }),
     queue: async (q) =>
       queue
         .filter((r) => (q.status === "open" ? r.status === "open" : q.status === "decided" ? r.status !== "open" : true))

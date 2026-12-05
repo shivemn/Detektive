@@ -55,6 +55,25 @@ from IBM's simulator, not real payments.
   facts, the decision buttons with a note, and every earlier verdict with who
   gave it and when.
 
+## On smaller screens
+
+The three panes fit from a 1024-pixel window up: below about 1560 pixels the
+pattern counts in the top bar go (the queue's filter has them), then the side
+panes narrow and the timeline drops its original-currency and time-before
+columns. On a phone the queue and the alert take turns: tap an alert to open
+it, "All alerts" to go back. The alert then reads top to bottom: the payment,
+the picture, why it fired and the decision, and every payment of the pattern
+last. A tap does what pointing does with a mouse, on a reason or a payment.
+
+A large pattern is drawn zoomed out to fit, and its labels are scaled back
+up so they stay readable. When a pattern has more than eight payments, their
+labels show only when pointed at; the timeline below lists them all.
+
+On a demo (recorded or public), the analyst is filled in as "Guest", since
+nothing is stored, and a short note on first visit says what the screen
+shows and which keys to use. The top bar of the recording says how many of
+the dataset's alerts it holds, rather than counting the rest as open.
+
 ## Keys
 
 | Key | Does |
