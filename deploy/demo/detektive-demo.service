@@ -1,0 +1,12 @@
+# Restarts the public demo's replay (deploy/demo/cycle.sh); setup.sh fills in
+# the repository path and installs it next to detektive-demo.timer.
+[Unit]
+Description=Restart the Detektive demo replay
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=@REPO@
+Environment=DEMO_SPEED=200
+ExecStart=@REPO@/deploy/demo/cycle.sh

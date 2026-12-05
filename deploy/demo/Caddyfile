@@ -1,0 +1,28 @@
+# The public demo's front door: HTTPS for DEMO_HOST, the console and its API
+# behind it, a read-only Grafana under /grafana, and nothing else.
+
+{$DEMO_HOST} {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		X-Frame-Options DENY
+		-Server
+	}
+
+	# metrics are for Prometheus inside the stack, not for visitors
+	@metrics path /metrics
+	respond @metrics 404
+
+	handle /grafana* {
+		reverse_proxy grafana:3000
+	}
+
+	# the console, its API and the live feed (server-sent events pass
+	# through unbuffered)
+	handle {
+		reverse_proxy api:8090
+	}
+}

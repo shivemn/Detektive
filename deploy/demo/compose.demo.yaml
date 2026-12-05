@@ -1,0 +1,65 @@
+# The public demo: the same stack as compose.yaml, with nothing published but
+# HTTPS. Used on top of it, from the repository root:
+#
+#   docker compose -f compose.yaml -f deploy/demo/compose.demo.yaml up -d --build
+#
+# Caddy answers on 80 and 443 with a certificate from Let's Encrypt and passes
+# the console and its API through, plus a read-only Grafana under /grafana.
+# Every other port of the base file is removed, the API refuses decisions
+# (visitors' decisions stay in their browsers), Redpanda Console is not
+# started, and Grafana's anonymous users can only look. Needs Docker Compose
+# 2.24 or later for `!reset`. Setup and running it: docs/demo.md.
+
+services:
+  console:
+    profiles: ["off"] # Redpanda Console can read and write topics: never public
+
+  redpanda:
+    ports: !reset []
+  consumer:
+    ports: !reset []
+  clickhouse:
+    ports: !reset []
+  postgres:
+    ports: !reset []
+  store:
+    ports: !reset []
+  prometheus:
+    ports: !reset []
+
+  api:
+    ports: !reset []
+    environment:
+      READ_ONLY: "true"
+
+  grafana:
+    ports: !reset []
+    environment:
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD in .env}
+      GF_SERVER_ROOT_URL: https://${DEMO_HOST:?set DEMO_HOST in .env}/grafana/
+      GF_SERVER_SERVE_FROM_SUB_PATH: "true"
+
+  caddy:
+    image: caddy:2.10
+    container_name: detektive-caddy
+    depends_on:
+      - api
+      - grafana
+    environment:
+      DEMO_HOST: ${DEMO_HOST:?set DEMO_HOST in .env}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./deploy/demo/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    restart: unless-stopped
+
+volumes:
+  caddy-data:
+  caddy-config:

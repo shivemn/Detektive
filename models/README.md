@@ -20,3 +20,19 @@ cd ml && python -m detektive_ml.gnn.train ../data/processed/hi_small.parquet \
 ```
 
 See [docs/gnn.md](../docs/gnn.md).
+
+## The trained models, ready to use
+
+The models the results and the public demo use (trees, graph network and
+drift reference, trained on HI-Small) are attached to the GitHub release
+`models-hi-small-v1` as `detektive-models-hi-small.tgz`. To use them without
+training:
+
+```bash
+curl -fsSL https://github.com/shivemn/detektive/releases/download/models-hi-small-v1/detektive-models-hi-small.tgz \
+    | tar -xz -C models
+```
+
+They are trained on IBM's synthetic data and are for trying Detektive out,
+not for scoring real payments: [docs/validation.md](../docs/validation.md)
+shows how little a model trained on one dataset carries to another.

@@ -1,0 +1,33 @@
+name: demo
+
+# Checks the public demo's deployment files: the merged compose file publishes
+# nothing but Caddy, the Caddyfile is valid, and the scripts pass shellcheck.
+on:
+  push:
+    paths: ["deploy/**", "compose.yaml", ".github/workflows/demo.yml"]
+  pull_request:
+    paths: ["deploy/**", "compose.yaml", ".github/workflows/demo.yml"]
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    env:
+      DEMO_HOST: demo.example.org
+      GRAFANA_ADMIN_PASSWORD: ci
+    steps:
+      - uses: actions/checkout@v4
+      - name: Only Caddy publishes ports
+        run: |
+          docker compose -f compose.yaml -f deploy/demo/compose.demo.yaml config --format json > merged.json
+          published=$(jq -r '.services | to_entries[] | select(.value.ports) | .key' merged.json | sort -u | tr '\n' ' ')
+          echo "services with published ports: $published"
+          test "$published" = "caddy "
+          test "$(jq -r '.services.api.environment.READ_ONLY' merged.json)" = "true"
+          test "$(jq -r '.services.grafana.environment.GF_AUTH_ANONYMOUS_ORG_ROLE' merged.json)" = "Viewer"
+          test "$(jq -r '.services.console // "absent"' merged.json)" = "absent"
+      - name: Caddyfile is valid
+        run: |
+          docker run --rm -e DEMO_HOST -v "$PWD/deploy/demo/Caddyfile:/etc/caddy/Caddyfile:ro" \
+            caddy:2.10 caddy validate --config /etc/caddy/Caddyfile
+      - run: shellcheck deploy/demo/*.sh

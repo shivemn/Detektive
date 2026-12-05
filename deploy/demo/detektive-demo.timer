@@ -1,0 +1,10 @@
+# Every three hours: a replay at 200x takes a little over two.
+[Unit]
+Description=Restart the Detektive demo replay every three hours
+
+[Timer]
+OnCalendar=00/3:00
+Persistent=false
+
+[Install]
+WantedBy=timers.target
