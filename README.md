@@ -7,29 +7,48 @@ leaves behind (money going round in a cycle, many new accounts paying into
 one, funds split out and gathered back), and scores each payment as it
 arrives. Every alert says which pattern it matched and why.
 
-The engine will be written in Rust. Models are trained in Python and served
-from Rust through ONNX.
+The engine is in Rust: a replayer, a consumer reading the stream from
+Redpanda, the graph and its pattern searches, the scorer, the store and the
+API. Models are trained in Python and run in the Rust scorer. The analyst
+console is React. Everything runs on one machine with `docker compose`.
 
-> **Status: week 20 of about 24.** What exists today is the data pipeline, the
-> evaluation protocol, a floor baseline, a Rust replayer that streams the data
-> in time order, a consumer service reading that stream from Redpanda,
-> Prometheus metrics with a Grafana dashboard, and the graph engine's features
-> (a time-windowed payment graph with per-partition watermarks; degree and fan
-> features, temporal cycles and their shape, rings in any time order,
-> scatter-gather and gather-scatter for every payment). On top of those sit a
-> boosted-tree model trained on the features and exported to ONNX, and a Rust
-> scorer that runs it on every payment in the stream and publishes alerts.
-> Each alert says why it fired. A graph network beats the tree model, and a
-> blend of the two beats both. The network also runs in Rust, in the
-> consumer, in shadow: it scores every payment but does not alert yet.
-> Payments and alerts are kept in ClickHouse, cases and verdicts in Postgres,
-> and an analyst console takes an alert from the queue to a verdict. The
-> stream is watched for drift against the validation period, every service
-> has objectives with burn-rate alerts, and each part has been load tested.
-> Laundering planted in shapes and styles the models never saw shows where
-> they stop working, and the pipeline has been run on three more datasets:
-> IBM's LI-Small, the separate SAML-D simulator and Elliptic's real Bitcoin
-> transactions.
+## At a glance
+
+On IBM's synthetic AML data (HI-Small, 5 million payments, 0.1% laundering),
+scored in stream order with each payment seeing only the payments before it:
+
+- **59 F1** on the test period for the blend of a graph network and boosted
+  trees, against 12 for a model of single payments, and 43 for trees on the
+  graph engine's features alone. Every number is a mean over three seeds.
+- **Every alert says why**: the ring or fan it closed and the features that
+  moved its score, in words an analyst can repeat in a report.
+- **Under a millisecond** per payment at the 99th percentile, with the trees,
+  the graph network and drift monitoring all on, at about 29,000 payments a
+  second.
+- **Tested past its own data.** Retrained on SAML-D, a separate simulator, the
+  same pipeline reaches 65 F1. On Elliptic's real Bitcoin data the method
+  matches the published random forest. And laundering planted in styles the
+  models never saw shows plainly where they fail: paid by cheque instead of
+  ACH, it gets through completely.
+
+## Try it
+
+- **The public demo** replays HI-Small as a live stream and scores it as it
+  arrives; alerts reach the console while you watch. Decisions stay in your
+  browser. How it is hosted, and how to run your own on a free server:
+  [docs/demo.md](docs/demo.md).
+- **On your machine**, the whole stack: `docker compose up -d --build`, then
+  the steps under [Running it](#running-it).
+- **The write-up**, the whole project in one read, what worked, what did not
+  and what it would take to use for real: [docs/write-up.md](docs/write-up.md).
+
+> **Status: week 22 of about 24.** Done: the data pipeline and evaluation
+> protocol, the stream (replayer, consumer, Redpanda), the graph engine and
+> its features, the tree models and a graph network scored in Rust with
+> explanations, storage (ClickHouse, Postgres), the analyst console, drift
+> monitoring, objectives with burn-rate alerts, load tests, robustness and
+> cross-dataset validation, and the public demo's setup. Next: pilot
+> readiness, a watch-only mode beside a bank's existing rules.
 
 ## Data
 
@@ -406,6 +425,7 @@ observability/  Prometheus config and alert rules (with promtool tests),
 ml/        Python: data loading, time split, evaluation, baselines, models,
            the graph network
 docs/      design notes and the evaluation protocol
+deploy/    the public demo: compose override, Caddy, setup and replay scripts
 data/      datasets (not committed)
 models/    trained models (not committed)
 results/   one JSON file per experiment (not committed)
