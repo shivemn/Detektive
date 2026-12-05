@@ -33,10 +33,13 @@ scored in stream order with each payment seeing only the payments before it:
 
 ## Try it
 
-- **The public demo** replays HI-Small as a live stream and scores it as it
-  arrives; alerts reach the console while you watch. Decisions stay in your
-  browser. How it is hosted, and how to run your own on a free server:
-  [docs/demo.md](docs/demo.md).
+- **[detektive-demo.pages.dev](https://detektive-demo.pages.dev)**: the analyst
+  console on 74 recorded HI-Small alerts, with the payments around each one,
+  the reasons it fired and the accounts involved. Work the queue with J and K,
+  decide with G, F and N; a few new alerts arrive while the page is open.
+  Nothing is stored, and the data is synthetic.
+- **The live demo** replays HI-Small as a stream and scores it as it arrives,
+  on one free server. How to run it: [docs/demo.md](docs/demo.md).
 - **On your machine**, the whole stack: `docker compose up -d --build`, then
   the steps under [Running it](#running-it).
 - **The write-up**, the whole project in one read, what worked, what did not

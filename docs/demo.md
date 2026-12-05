@@ -112,6 +112,10 @@ the same free allowance and ends the reclaiming.
 
 ## The recorded demo
 
+Hosted at [detektive-demo.pages.dev](https://detektive-demo.pages.dev), on
+Cloudflare Pages: upload the folder holding `dist-demo/index.html` as a
+Pages project and it is live.
+
 The console also builds as a single HTML file that needs no server: a
 snapshot of alerts, case views and accounts recorded from a running API
 (`npm run snapshot`, then `npm run build:demo`; see
