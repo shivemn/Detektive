@@ -204,31 +204,35 @@ python -m detektive_ml.shadow_report ../data/raw/HI-Small_Trans.csv rule_alerts.
 
 The period is HI-Small's test period without its sparse tail (the same one
 every other result uses): 1,014,774 payments over three days, 1,143 of them
-laundering. The scores are the tree model's, the same model and scorer the
-shadow run used.
+laundering. The scores are the shadow run's: the tree model, scoring the
+replayed stream.
 
 | At 515 alerts a day | Rules | Detektive |
 | --- | ---: | ---: |
 | Alerts | 1,545 | 1,545 |
-| Raised by both | 7 | 7 |
-| Laundering among them | 6 | 428 |
-| Share of alerts that were laundering | 0.4% | 27.7% |
-| Share of the period's laundering caught | 0.5% | 37.4% |
+| Raised by both | 9 | 9 |
+| Laundering among them | 6 | 423 |
+| Share of alerts that were laundering | 0.4% | 27.4% |
+| Share of the period's laundering caught | 0.5% | 37.0% |
 
 With `--review-from-labels`, the sample is reviewed from the labels too:
-29 of 100 confirmed, so an estimated 446 confirmed cases (323 to 593) among
-Detektive's 1,538 alerts the rules did not raise. The true number is 428.
-Over six different random samples the interval held the true number every
-time.
+27 of 100 confirmed, so an estimated 415 confirmed cases (296 to 560) among
+Detektive's 1,536 alerts the rules did not raise. The true number is 422.
+
+Scoring the same file in strict time order instead (`detektive-score`)
+catches 428 rather than 423: in the stream, payments from three partitions
+arrive slightly out of order, which moves a few graph features. On those
+scores, six different random samples each gave an interval that held the
+true number.
 
 What this shows is that the method works, not that Detektive beats a bank's
 rules. These rules are a simple stand-in, and HI-Small gives them little to
 find: its laundering is seldom cash (2% of it, against 10% of ordinary
 payments) and seldom among the very largest payments (its 90th percentile
 amount is about half that of ordinary payments), which is where rules about
-amounts look. A bank's rules are tuned on
-years of its own outcomes, and catch what its investigators have learned to
-look for. The real number comes only from a bank's own alerts and outcomes.
+amounts look. A bank's rules are tuned on years of its own outcomes, and
+catch what its investigators have learned to look for. The real number
+comes only from a bank's own alerts and outcomes.
 
 Two more things limit it. The comparison is by payment, while many banks
 alert on an account or a customer over a period; an account-level version
