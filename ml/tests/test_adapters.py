@@ -45,11 +45,11 @@ def test_saml_d_refuses_values_it_does_not_know(tmp_path):
 
 
 EXPORT = (
-    "txn_time,debit_account,debit_ifsc,credit_account,credit_ifsc,amount,ccy,channel,str_filed\n"
-    '2026-11-03 14:02:51,50100234112,HDFC0001234,912010044551,UTIB0000456,"49,000.00",INR,UPI,N\n'
-    "2026-11-03 09:15:00,912010044551,UTIB0000456,50100234112,HDFC0001234,120.5,INR,NEFT,Y\n"
-    "not a time,1,X,2,Y,10,INR,UPI,N\n"
-    "2026-11-03 10:00:00,,X,2,Y,10,INR,UPI,N\n"
+    "txn_ref,txn_time,debit_account,debit_ifsc,credit_account,credit_ifsc,amount,ccy,channel,str_filed\n"
+    'T0091822,2026-11-03 14:02:51,50100234112,HDFC0001234,912010044551,UTIB0000456,"49,000.00",INR,UPI,N\n'
+    "T0091790,2026-11-03 09:15:00,912010044551,UTIB0000456,50100234112,HDFC0001234,120.5,INR,NEFT,Y\n"
+    "T0091801,not a time,1,X,2,Y,10,INR,UPI,N\n"
+    "T0091805,2026-11-03 10:00:00,,X,2,Y,10,INR,UPI,N\n"
 )
 
 
@@ -81,6 +81,19 @@ def test_a_bank_export_maps_onto_ibm_format(tmp_path, monkeypatch):
     assert len(first[2]) == 16
     # and the pipeline reads it like any IBM file
     assert read_raw_csv(out).height == 2
+    # the bank's references, by the row number the replayer will use as tx_id
+    refs = (tmp_path / "bank_Trans.references.csv").read_text().splitlines()
+    assert refs == ["tx_id,reference", "0,T0091790", "1,T0091822"]
+
+
+def test_a_reference_used_twice_stops_the_run(tmp_path, monkeypatch):
+    from detektive_ml.adapters import mapped
+
+    monkeypatch.setenv("DETEKTIVE_SALT", "a secret of sixteen or more")
+    src = tmp_path / "export.csv"
+    src.write_text(EXPORT.replace("T0091790", "T0091822"))
+    with pytest.raises(SystemExit, match="T0091822"):
+        mapped(src, example_mapping(), tmp_path / "out.csv")
 
 
 def test_unknown_channels_stop_the_run(tmp_path, monkeypatch):

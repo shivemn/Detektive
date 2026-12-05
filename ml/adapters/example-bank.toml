@@ -2,13 +2,15 @@
 #   python -m detektive_ml.adapters mapped export.csv adapters/example-bank.toml out_Trans.csv
 #
 # The export this example is for has a row per payment like:
-#   txn_time,debit_account,debit_ifsc,credit_account,credit_ifsc,amount,ccy,channel,str_filed
-#   2026-11-03 14:02:51,50100234112,HDFC0001234,912010044551,UTIB0000456,"49,000.00",INR,UPI,N
+#   txn_ref,txn_time,debit_account,debit_ifsc,credit_account,credit_ifsc,amount,ccy,channel,str_filed
+#   T0091822,2026-11-03 14:02:51,50100234112,HDFC0001234,912010044551,UTIB0000456,"49,000.00",INR,UPI,N
 #
 # Copy it, change the column names and values to your export's, and run it.
 # Values with no mapping stop the run with a list of them: nothing is guessed.
 
 [columns]
+reference = "txn_ref"                   # optional: the bank's own payment id, written to
+                                        # out_Trans.references.csv to match the bank's alerts
 timestamp = "txn_time"
 timestamp_format = "%Y-%m-%d %H:%M:%S"  # or "epoch", "epoch_ms"
 sender = "debit_account"

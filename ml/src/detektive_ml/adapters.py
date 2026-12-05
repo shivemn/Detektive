@@ -206,6 +206,8 @@ def mapped(src: Path, mapping: Path, out: Path) -> dict:
             if "label" in cols
             else pl.lit(0, dtype=pl.Int8)
         ).alias("label"),
+        (pl.col(cols["reference"]).str.strip_chars() if "reference" in cols else pl.lit(None, pl.String))
+        .alias("reference"),
     )
     dropped = {
         "unreadable time": rows["ts"].null_count(),
@@ -227,8 +229,18 @@ def mapped(src: Path, mapping: Path, out: Path) -> dict:
             salt,
         )
         rows = rows.with_columns(pl.col("src").replace_strict(names), pl.col("dst").replace_strict(names))
+    rows = rows.sort(["ts", "order"])
+    references = None
+    if "reference" in cols:
+        # the bank's own id for each payment, against the tx_id the replayer
+        # will give it (its row number), so the bank's alerts can be matched
+        repeated = rows.filter(pl.col("reference").is_duplicated())["reference"].unique().sort()
+        if repeated.len():
+            raise SystemExit(f"{src}: references used more than once: {repeated.head(20).to_list()}")
+        references = out.with_name(out.stem + ".references.csv")
+        rows.select(pl.int_range(pl.len(), dtype=pl.UInt32).alias("tx_id"), "reference").write_csv(references)
     amount = pl.col("amount").round(2).cast(pl.Utf8)
-    out_rows = rows.sort(["ts", "order"]).select(
+    out_rows = rows.select(
         pl.col("ts").dt.strftime("%Y/%m/%d %H:%M"),
         "src_bank",
         "src",
@@ -250,6 +262,7 @@ def mapped(src: Path, mapping: Path, out: Path) -> dict:
         "dropped": {k: v for k, v in dropped.items() if v},
         "labelled": int(rows["label"].sum()),
         "hashed": bool(m.get("privacy", {}).get("hash_accounts", False)),
+        "references": str(references) if references else None,
     }
 
 
