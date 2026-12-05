@@ -1,0 +1,34 @@
+# Detektive's alerts into Marble's case manager. On top of the base stack,
+# from the repository root, with Marble running (docs/marble.md):
+#
+#   docker compose -f compose.yaml -f deploy/marble/compose.marble.yaml up -d
+#
+# The forwarder reads the alerts topic and sends each alert to Marble as a
+# `detektive_alerts` object, which Marble's scenarios can then act on. It
+# needs an API key made in Marble's settings (MARBLE_API_KEY), and Marble's
+# data model must have the table and fields docs/marble.md lists.
+#
+# MARBLE_URL defaults to a Marble API on this machine's port 8080, which is
+# where Marble's own compose file puts it. Redpanda Console also wants 8080,
+# so move it: CONSOLE_PORT=8081 (and GRAFANA_PORT=3001, as Marble's app
+# takes 3000).
+
+services:
+  forward:
+    image: detektive:dev
+    container_name: detektive-forward
+    depends_on:
+      topics:
+        condition: service_completed_successfully
+      consumer:
+        condition: service_started # the consumer builds the image
+    entrypoint: ["detektive-forward"]
+    command: ["--brokers", "redpanda:9092"]
+    environment:
+      MARBLE_URL: ${MARBLE_URL:-http://host.docker.internal:8080}
+      MARBLE_API_KEY: ${MARBLE_API_KEY:?make an API key in Marble's settings and set MARBLE_API_KEY}
+      MARBLE_OBJECT: ${MARBLE_OBJECT:-detektive_alerts}
+      MARBLE_SCENARIO: ${MARBLE_SCENARIO:-}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped
