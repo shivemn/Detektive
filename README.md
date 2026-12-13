@@ -17,15 +17,21 @@ console is React. Everything runs on one machine with `docker compose`.
 On IBM's synthetic AML data (HI-Small, 5 million payments, 0.1% laundering),
 scored in stream order with each payment seeing only the payments before it:
 
-- **59 F1** on the test period for the blend of a graph network and boosted
+- **Live decisions use the trees.** The graph network runs in shadow when enabled.
+  The [fixed offline report](console/src/evaluation.json) for one HI-Small tree
+  export found 358 true positives among 525 alerts, including only 3 of 459
+  positives outside listed attempts. See the [operating guide](docs/operations.md)
+  for the split, restart mode, replay limits and reproduction commands.
+- **59 F1 in offline evaluation** on the test period for the blend of a graph network and boosted
   trees, against 12 for a model of single payments, and 43 for trees on the
   graph engine's features alone. Every number is a mean over three seeds.
 - **Every alert says why**: the ring or fan it closed and the features that
   moved its score, in words an analyst can repeat in a report.
-- **Under a millisecond** per payment at the 99th percentile, with the trees,
-  the graph network and drift monitoring all on, at about 29,000 payments a
-  second.
-- **Tested past its own data.** Retrained on SAML-D, a separate simulator, the
+- **Historical client benchmark** of about 29,000 payments/s with p99 below
+  1 ms for the measured handler. This used a single mock Kafka partition on a
+  shared 2-vCPU VM. It predates changes to drift and timing. See
+  [measurement boundaries](docs/slo.md) before sizing a deployment.
+- **Transfer limits.** Removing payment method reduced the reported blend from 58.94 to 39.75 F1 points. Unchanged HI-Small models scored near zero on SAML-D. Retrained on SAML-D, a separate simulator, the
   same pipeline reaches 65 F1. On Elliptic's real Bitcoin data the method
   matches the published random forest. And laundering planted in styles the
   models never saw shows plainly where they fail: paid by cheque instead of

@@ -37,6 +37,7 @@ export interface Reason {
 
 export interface Case {
   alert_id: number;
+  revision?: number;
   status: Status;
   assignee: string | null;
   updated_at: number;
@@ -50,6 +51,13 @@ export interface VerdictEntry {
 }
 
 export interface AlertView extends AlertSummary {
+  decision?: {
+    policy: { version: string; source: string; topic: string; tree_sha256: string | null; trained: string | null; order: string; window_seconds: number };
+    partition: number;
+    offset: string;
+    cycles_truncated: boolean;
+    scatter_gather_truncated: boolean;
+  } | null;
   network_threshold: number | null;
   cycles: number;
   ring: number[];
@@ -135,8 +143,8 @@ export interface Source {
   alert(id: number): Promise<AlertView>;
   graph(id: number): Promise<Graph>;
   account(id: number): Promise<Account>;
-  verdict(id: number, verdict: Decision, analyst: string, note: string): Promise<Decided>;
-  assign(id: number, analyst: string): Promise<Case>;
+  verdict(id: number, verdict: Decision, analyst: string, note: string, revision?: number): Promise<Decided>;
+  assign(id: number, analyst: string, revision?: number): Promise<Case>;
   /// Calls back with each new alert; returns a function that stops it.
-  live(onAlert: (a: AlertSummary) => void): () => void;
+  live(onAlert: (a: AlertSummary) => void, connected?: (up: boolean) => void): () => void;
 }

@@ -58,6 +58,8 @@ pub enum Outcome {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Scored {
+    /// Exact IEEE-754 inputs in model order for an alert, including missing values.
+    pub input_bits: Option<Box<[u32]>>,
     /// Probability of laundering, as the model sees it.
     pub score: f64,
     /// The score reached the model's alert threshold.
@@ -127,6 +129,7 @@ impl Default for GraphSettings {
 #[derive(Debug)]
 pub struct State {
     seen_tx: BitSet,
+    last_key: Option<(i64, u32)>,
     seen_accounts: BitSet,
     pub processed: u64,
     pub duplicates: u64,
@@ -143,6 +146,7 @@ pub struct State {
     pub engine: Engine,
     pub model: Option<Model>,
     pub alerts: u64,
+    pub scored_total: u64,
     pub network: Option<Live>,
     /// Payments the network scored at or above its own threshold.
     pub network_over: u64,
@@ -162,6 +166,7 @@ impl State {
     pub fn new(settings: GraphSettings) -> Self {
         Self {
             seen_tx: BitSet::default(),
+            last_key: None,
             seen_accounts: BitSet::default(),
             processed: 0,
             duplicates: 0,
@@ -180,6 +185,7 @@ impl State {
             }),
             model: None,
             alerts: 0,
+            scored_total: 0,
             network: None,
             network_over: 0,
             drift: None,
@@ -210,6 +216,17 @@ impl State {
         self
     }
 
+    /// Bad records go to the normal DLQ. Redelivery cannot break the
+    /// ordering contract because a duplicate never changes graph features.
+    pub fn accepts_order(&self, payload: Option<&[u8]>) -> bool {
+        let Ok(e) = decode(payload) else { return true };
+        self.seen_tx.contains(e.tx_id) || self.last_key.is_none_or(|k| (e.ts, e.tx_id) > k)
+    }
+
+    pub fn drift_due(&self) -> bool {
+        self.scored_total != 0 && self.scored_total.is_multiple_of(1_000)
+    }
+
     /// Handle one message from `partition`, read at `now`.
     pub fn handle(&mut self, partition: u32, payload: Option<&[u8]>, now: Instant) -> Outcome {
         let event = match decode(payload) {
@@ -224,6 +241,7 @@ impl State {
             return Outcome::Duplicate;
         }
 
+        self.last_key = Some((event.ts, event.tx_id));
         self.processed += 1;
         self.seen_accounts.insert(event.src);
         self.seen_accounts.insert(event.dst);
@@ -297,6 +315,7 @@ impl State {
                 let clock = Instant::now();
                 let x = model.features(&row, &obs.features);
                 let score = model.score_features(&x);
+                self.scored_total += 1;
                 let took = clock.elapsed();
                 if let Some(d) = self.drift.as_mut() {
                     d.observe(model.inputs(&x), score);
@@ -312,6 +331,8 @@ impl State {
                     None
                 };
                 Some(Scored {
+                    input_bits: alert
+                        .then(|| model.inputs(&x).iter().map(|x| x.to_bits()).collect()),
                     score,
                     alert,
                     took,
@@ -598,6 +619,39 @@ mod tests {
             scores.windows(2).any(|w| w[0] != w[1]),
             "the features should move the score"
         );
+    }
+
+    #[test]
+    fn ordered_mode_checks_timestamp_ties_and_ignores_retries() {
+        let mut state = State::default();
+        let old = event(1, 1, 1, 2, "ach");
+        state.handle(0, Some(&old), Instant::now());
+        state.handle(0, Some(&event(5, 10, 2, 3, "ach")), Instant::now());
+        assert!(state.accepts_order(Some(&old)));
+        assert!(!state.accepts_order(Some(&event(4, 10, 4, 5, "ach"))));
+        assert!(!state.accepts_order(Some(&event(6, 9, 4, 5, "ach"))));
+        assert!(state.accepts_order(Some(&event(6, 10, 4, 5, "ach"))));
+    }
+
+    #[test]
+    fn drift_refreshes_on_scores_even_after_window_fills() {
+        for window in [30, 1000, 1001] {
+            let mut s = State::default()
+                .with_model(fixture_model())
+                .with_drift(window);
+            let now = Instant::now();
+            let mut ticks = vec![];
+            for i in 1..=2100 {
+                let e = event(i, i64::from(i), i, i + 1, "ach");
+                s.handle(0, Some(&e), now);
+                if s.drift_due() {
+                    ticks.push(i);
+                }
+                assert_eq!(s.handle(0, Some(&e), now), Outcome::Duplicate);
+            }
+            assert_eq!(ticks, [1000, 2000]);
+            assert_eq!(s.scored_total, 2100);
+        }
     }
 
     #[test]

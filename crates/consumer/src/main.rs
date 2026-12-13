@@ -8,7 +8,7 @@ use std::io::IsTerminal;
 use tracing_subscriber::EnvFilter;
 
 use detektive_consumer::metrics::{self, Metrics};
-use detektive_consumer::{Config, GraphSettings, run};
+use detektive_consumer::{Config, GraphSettings, recovery::Options, run_with_options};
 use detektive_score::Model;
 
 /// Consume the payments stream from Redpanda, build the payment graph and,
@@ -100,6 +100,30 @@ struct Args {
     #[arg(long)]
     scores_topic: Option<String>,
 
+    /// Re-evaluate one saved consumer alert JSON with --model and exit without Kafka.
+    #[arg(long)]
+    verify_alert: Option<std::path::PathBuf>,
+
+    /// Require this exact tree artifact fingerprint before starting.
+    #[arg(long)]
+    expect_tree_sha256: Option<String>,
+
+    /// Single-owner recovery directory. Rebuild from confirmed inputs before resuming.
+    #[arg(long, requires = "source_id")]
+    recovery_dir: Option<std::path::PathBuf>,
+
+    /// Stable ID for this dataset and topic generation.
+    #[arg(long)]
+    source_id: Option<String>,
+
+    /// Require one partition in nondecreasing (event time, transaction ID) order.
+    #[arg(long, requires = "recovery_dir")]
+    require_ordered: bool,
+
+    /// Publish unscored payments older than the graph window here.
+    #[arg(long)]
+    late_topic: Option<String>,
+
     /// Observe only: score every payment and write the scores, publish no
     /// alerts. For running beside an existing system (docs/pilot.md)
     #[arg(long)]
@@ -117,6 +141,25 @@ async fn main() -> Result<()> {
         .with_ansi(std::io::stdout().is_terminal())
         .init();
     let args = Args::parse();
+    if args.model != "none" {
+        let dir = std::path::Path::new(&args.model);
+        let digest = detektive_consumer::recovery::tree_hash(dir)?;
+        tracing::info!(%digest,"tree bundle SHA-256");
+        if let Some(expected) = &args.expect_tree_sha256 {
+            anyhow::ensure!(expected == &digest, "tree bundle fingerprint mismatch");
+        }
+        if let Some(path) = args.verify_alert {
+            let alert = serde_json::from_slice(&std::fs::read(path)?)?;
+            let score = detektive_consumer::recovery::verify_alert(dir, &alert)?;
+            println!("verified tree score {score:.12} and threshold");
+            return Ok(());
+        }
+    } else {
+        anyhow::ensure!(
+            args.verify_alert.is_none() && args.expect_tree_sha256.is_none(),
+            "verification requires --model"
+        );
+    }
     let model = match args.model.as_str() {
         "none" => None,
         dir => {
@@ -166,7 +209,14 @@ async fn main() -> Result<()> {
     let shutdown = async {
         let _ = tokio::signal::ctrl_c().await;
     };
-    let summary = run(cfg, metrics, shutdown).await?;
+    let options = Options {
+        directory: args.recovery_dir,
+        require_ordered: args.require_ordered,
+        source: args.source_id,
+        model_dir: (args.model != "none").then(|| args.model.into()),
+        late_topic: args.late_topic,
+    };
+    let summary = run_with_options(cfg, metrics, shutdown, options).await?;
     eprintln!(
         "processed {} | duplicates {} | bad {} (dead-lettered {}) | out of order {} (latest by {}s of event time), {} behind their own partition | accounts {} | {:.2}s busy, {:.0} msgs/s",
         summary.processed,

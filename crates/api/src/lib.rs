@@ -226,6 +226,7 @@ async fn graph(State(s): State<AppState>, Path(id): Path<u32>) -> Result<Json<Gr
 
 #[derive(Deserialize)]
 struct VerdictBody {
+    revision: Option<i64>,
     verdict: Verdict,
     analyst: String,
     #[serde(default)]
@@ -249,6 +250,13 @@ fn analyst_name(name: &str) -> Result<&str> {
     Ok(name)
 }
 
+fn conflict() -> ApiError {
+    ApiError(
+        StatusCode::CONFLICT,
+        "Another analyst changed this case. Review the latest decision before retrying.".into(),
+    )
+}
+
 async fn verdict(
     State(s): State<AppState>,
     Path(id): Path<u32>,
@@ -263,7 +271,9 @@ async fn verdict(
             "a note is at most 4,000 characters".into(),
         ));
     }
-    let case = cases::decide(&s.pg, id, b.verdict, analyst, &b.note).await?;
+    let case = cases::change(&s.pg, id, analyst, b.revision, Some((b.verdict, &b.note)))
+        .await?
+        .ok_or_else(conflict)?;
     Ok(Json(Decided {
         case,
         history: cases::history(&s.pg, id).await?,
@@ -272,6 +282,7 @@ async fn verdict(
 
 #[derive(Deserialize)]
 struct AssignBody {
+    revision: Option<i64>,
     analyst: String,
 }
 
@@ -283,7 +294,9 @@ async fn assign(
     writable(&s)?;
     load_alert(&s, id).await?;
     Ok(Json(
-        cases::assign(&s.pg, id, analyst_name(&b.analyst)?).await?,
+        cases::change(&s.pg, id, analyst_name(&b.analyst)?, b.revision, None)
+            .await?
+            .ok_or_else(conflict)?,
     ))
 }
 
@@ -353,24 +366,53 @@ async fn account(
     }))
 }
 
+fn parse_cursor(value: &str) -> Option<(i64, u32)> {
+    let (ms, id) = value.split_once(':')?;
+    let ms = ms.parse::<i64>().ok()?;
+    (ms >= 0).then_some((ms, id.parse().ok()?))
+}
+
+#[test]
+fn validates_resume_ids() {
+    assert_eq!(parse_cursor("1700000000000:0"), Some((1700000000000, 0)));
+    for s in ["", "2", "-1:5", "10:1:2", "10:4294967296"] {
+        assert!(parse_cursor(s).is_none());
+    }
+}
+
 /// New alerts as server-sent events (`event: alert`), checked every second.
 async fn live(
+    headers: axum::http::HeaderMap,
     State(s): State<AppState>,
 ) -> Result<Sse<impl Stream<Item = std::result::Result<Event, Infallible>>>> {
-    let mut after = data::latest_stored_ms(&s.ch).await?;
+    let mut after = match headers.get("last-event-id") {
+        Some(h) => h
+            .to_str()
+            .ok()
+            .and_then(parse_cursor)
+            .ok_or_else(|| ApiError(StatusCode::BAD_REQUEST, "invalid Last-Event-ID".into()))?,
+        // Re-read the latest millisecond, including tx zero. Consumers deduplicate by tx_id.
+        None => ((data::latest_stored_ms(&s.ch).await? - 1).max(0), u32::MAX),
+    };
     let (tx, rx) = tokio::sync::mpsc::channel(256);
     let m = s.metrics.clone();
     m.live_clients.inc();
     tokio::spawn(async move {
         // counted down however the loop ends
         let _connected = Disconnect(m.clone());
+        let mut more = true;
         loop {
-            tokio::time::sleep(Duration::from_secs(1)).await;
+            if !more {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
+            more = false;
             match data::stored_since(&s.ch, after).await {
                 Ok(rows) => {
+                    more = rows.len() == data::LIVE_PAGE;
                     for (stored, row) in rows {
-                        after = after.max(stored);
+                        after = (stored, row.tx_id);
                         let event = Event::default()
+                            .id(format!("{}:{}", after.0, after.1))
                             .event("alert")
                             .json_data(&row)
                             .expect("an alert serialises");

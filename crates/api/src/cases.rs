@@ -20,6 +20,7 @@ CREATE TABLE IF NOT EXISTS cases (
     assignee    text,
     updated_at  timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE cases ADD COLUMN IF NOT EXISTS revision bigint NOT NULL DEFAULT 0;
 CREATE TABLE IF NOT EXISTS verdicts (
     id        bigserial PRIMARY KEY,
     alert_id  bigint NOT NULL,
@@ -55,6 +56,7 @@ impl Verdict {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Case {
     pub alert_id: u32,
+    pub revision: i64,
     /// "open" until the first verdict, then the latest verdict.
     pub status: String,
     pub assignee: Option<String>,
@@ -82,6 +84,7 @@ pub async fn migrate(pool: &Pool) -> Result<()> {
 fn case(row: &tokio_postgres::Row) -> Case {
     Case {
         alert_id: row.get::<_, i64>("alert_id") as u32,
+        revision: row.get("revision"),
         status: row.get("status"),
         assignee: row.get("assignee"),
         updated_at: row.get("updated_at"),
@@ -89,7 +92,7 @@ fn case(row: &tokio_postgres::Row) -> Case {
 }
 
 const CASE_COLUMNS: &str =
-    "alert_id, status, assignee, extract(epoch FROM updated_at)::float8 AS updated_at";
+    "alert_id, revision, status, assignee, extract(epoch FROM updated_at)::float8 AS updated_at";
 
 pub async fn get(pool: &Pool, alert: u32) -> Result<Option<Case>> {
     let client = pool.get().await?;
@@ -153,51 +156,45 @@ pub async fn history(pool: &Pool, alert: u32) -> Result<Vec<VerdictEntry>> {
         .collect())
 }
 
-/// Record a verdict and move the case to it, in one transaction.
-pub async fn decide(
+/// First-touch and subsequent changes use the same conditional update. An
+/// absent revision keeps older clients compatible. Stale writes roll back
+/// before touching the append-only verdict history.
+pub async fn change(
     pool: &Pool,
     alert: u32,
-    v: Verdict,
     analyst: &str,
-    note: &str,
-) -> Result<Case> {
+    expected: Option<i64>,
+    decision: Option<(Verdict, &str)>,
+) -> Result<Option<Case>> {
     let mut client = pool.get().await?;
     let tx = client.transaction().await?;
     let id = i64::from(alert);
     tx.execute(
-        "INSERT INTO verdicts (alert_id, verdict, analyst, note) VALUES ($1, $2, $3, $4)",
-        &[&id, &v.as_str(), &analyst, &note],
+        "INSERT INTO cases (alert_id) VALUES ($1) ON CONFLICT DO NOTHING",
+        &[&id],
     )
     .await?;
+    let status = decision.map(|(v, _)| v.as_str());
     let row = tx
-        .query_one(
+        .query_opt(
             &format!(
-                "INSERT INTO cases (alert_id, status, assignee) VALUES ($1, $2, $3)
-                 ON CONFLICT (alert_id) DO UPDATE
-                 SET status = excluded.status,
-                     assignee = coalesce(cases.assignee, excluded.assignee),
-                     updated_at = now()
-                 RETURNING {CASE_COLUMNS}"
+                "UPDATE cases SET revision=revision+1, updated_at=clock_timestamp(),
+         status=coalesce($2,status),
+         assignee=CASE WHEN $2::text IS NULL THEN $3 ELSE coalesce(assignee,$3) END
+         WHERE alert_id=$1 AND ($4::bigint IS NULL OR revision=$4)
+         RETURNING {CASE_COLUMNS}"
             ),
-            &[&id, &v.as_str(), &analyst],
+            &[&id, &status, &analyst, &expected],
         )
         .await?;
+    let Some(row) = row else {
+        tx.rollback().await?;
+        return Ok(None);
+    };
+    if let Some((v, note)) = decision {
+        tx.execute("INSERT INTO verdicts (alert_id,verdict,analyst,note,at) VALUES ($1,$2,$3,$4,clock_timestamp())",
+            &[&id,&v.as_str(),&analyst,&note]).await?;
+    }
     tx.commit().await?;
-    Ok(case(&row))
-}
-
-/// Give an alert to an analyst, opening its case if needed.
-pub async fn assign(pool: &Pool, alert: u32, analyst: &str) -> Result<Case> {
-    let client = pool.get().await?;
-    let row = client
-        .query_one(
-            &format!(
-                "INSERT INTO cases (alert_id, assignee) VALUES ($1, $2)
-                 ON CONFLICT (alert_id) DO UPDATE SET assignee = excluded.assignee, updated_at = now()
-                 RETURNING {CASE_COLUMNS}"
-            ),
-            &[&i64::from(alert), &analyst],
-        )
-        .await?;
-    Ok(case(&row))
+    Ok(Some(case(&row)))
 }

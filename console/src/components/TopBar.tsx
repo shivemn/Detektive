@@ -1,3 +1,4 @@
+import { Evaluation } from "./Evaluation";
 import { PATTERN_LABEL } from "../format";
 import type { Overview } from "../types";
 
@@ -51,6 +52,7 @@ export function TopBar({ overview, live, demo, analyst, onAnalyst, theme, onThem
         ))}
       </div>
       <span className="spacer" />
+      <Evaluation />
       <span className={`live minor${live ? "" : " off"}`}>
         <i />
         {demo ? "Recorded demo" : live ? "Live" : "Not live"}

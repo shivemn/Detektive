@@ -1,11 +1,12 @@
 //! A growable set of `u32` ids stored as bits: one bit per possible id.
 //!
-//! Five million transaction ids take about 0.6 MB this way, against tens of
-//! megabytes for a `HashSet<u32>`, and a lookup is one shift and one mask.
+//! Allocate 4096-bit pages lazily. A single large ID no longer forces the
+//! intervening 512 MiB of bits into memory. Dense IDs still use one bit each.
+use std::collections::HashMap;
 
 #[derive(Debug, Default)]
 pub struct BitSet {
-    words: Vec<u64>,
+    pages: HashMap<u32, Box<[u64; 64]>>,
     len: usize,
 }
 
@@ -16,23 +17,24 @@ impl BitSet {
 
     /// Add `id`. Returns `true` if it was not there before.
     pub fn insert(&mut self, id: u32) -> bool {
-        let (word, bit) = ((id / 64) as usize, id % 64);
-        if word >= self.words.len() {
-            self.words.resize(word + 1, 0);
-        }
-        let mask = 1u64 << bit;
-        let fresh = self.words[word] & mask == 0;
+        let words = self
+            .pages
+            .entry(id >> 12)
+            .or_insert_with(|| Box::new([0; 64]));
+        let word = ((id >> 6) & 63) as usize;
+        let mask = 1u64 << (id & 63);
+        let fresh = words[word] & mask == 0;
         if fresh {
-            self.words[word] |= mask;
+            words[word] |= mask;
             self.len += 1;
         }
         fresh
     }
 
     pub fn contains(&self, id: u32) -> bool {
-        self.words
-            .get((id / 64) as usize)
-            .is_some_and(|w| w & (1u64 << (id % 64)) != 0)
+        self.pages
+            .get(&(id >> 12))
+            .is_some_and(|w| w[((id >> 6) & 63) as usize] & (1u64 << (id & 63)) != 0)
     }
 
     /// Number of ids in the set.
@@ -66,6 +68,9 @@ mod tests {
         assert!(set.contains(1));
         assert!(!set.contains(2));
         assert!(!set.contains(u32::MAX));
+        assert!(set.insert(u32::MAX));
+        assert!(set.contains(u32::MAX));
+        assert_eq!(set.pages.len(), 2);
     }
 
     #[test]

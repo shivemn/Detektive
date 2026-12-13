@@ -4,7 +4,7 @@
 //!
 //! - **processing time**: how long handling one message takes (`handle_seconds`)
 //! - **end-to-end latency**: wall-clock time from the producer writing a message
-//!   to this service reading it (`end_to_end_latency_seconds`). Includes any
+//!   to this service handling it (`end_to_end_latency_seconds`). Includes any
 //!   backlog, so it grows when the consumer falls behind.
 //! - **event-time lateness**: how far behind the newest event seen so far an
 //!   arriving event's own timestamp is (`event_lateness_seconds`). This is about
@@ -47,6 +47,7 @@ pub struct Metrics {
     pub dead_lettered: IntCounter,
     pub out_of_order: IntCounter,
     pub accounts: IntGauge,
+    pub ready: IntGauge,
     pub event_time: IntGauge,
     pub lag: IntGaugeVec,
     pub end_to_end_latency: Histogram,
@@ -104,6 +105,10 @@ impl Metrics {
             out_of_order: IntCounter::new(
                 "detektive_consumer_out_of_order_total",
                 "Events older than the newest event already seen",
+            )?,
+            ready: IntGauge::new(
+                "detektive_consumer_ready",
+                "Assigned and finished state restoration",
             )?,
             accounts: IntGauge::new("detektive_consumer_accounts", "Distinct accounts seen")?,
             event_time: IntGauge::new(
@@ -320,6 +325,7 @@ impl Metrics {
         m.registry.register(Box::new(m.dead_lettered.clone()))?;
         m.registry.register(Box::new(m.out_of_order.clone()))?;
         m.registry.register(Box::new(m.accounts.clone()))?;
+        m.registry.register(Box::new(m.ready.clone()))?;
         m.registry.register(Box::new(m.event_time.clone()))?;
         m.registry.register(Box::new(m.lag.clone()))?;
         m.registry
@@ -446,9 +452,13 @@ impl ConsumerContext for MetricsContext {
                     .filter_map(|e| u32::try_from(e.partition()).ok())
                     .collect();
                 info!(?parts, "partitions assigned");
+                self.metrics.ready.set(i64::from(!parts.is_empty()));
                 self.assignment.set(parts);
             }
-            Rebalance::Revoke(_) => info!("partitions revoked"),
+            Rebalance::Revoke(_) => {
+                self.metrics.ready.set(0);
+                info!("partitions revoked");
+            }
             Rebalance::Error(e) => tracing::warn!(%e, "rebalance error"),
         }
     }
@@ -458,6 +468,16 @@ impl ConsumerContext for MetricsContext {
 pub async fn serve(listener: TcpListener, metrics: Arc<Metrics>) -> Result<()> {
     let app = Router::new()
         .route("/metrics", get(render_metrics))
+        .route(
+            "/ready",
+            get(|AxumState(m): AxumState<Arc<Metrics>>| async move {
+                if m.ready.get() == 1 {
+                    axum::http::StatusCode::OK
+                } else {
+                    axum::http::StatusCode::SERVICE_UNAVAILABLE
+                }
+            }),
+        )
         .route("/health", get(|| async { "ok" }))
         .with_state(metrics);
     axum::serve(listener, app).await?;

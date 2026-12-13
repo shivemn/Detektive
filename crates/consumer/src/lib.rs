@@ -24,6 +24,7 @@
 pub mod bitset;
 pub mod event;
 pub mod metrics;
+pub mod recovery;
 pub mod scores;
 pub mod state;
 
@@ -119,12 +120,32 @@ pub async fn run(
     metrics: Arc<Metrics>,
     shutdown: impl Future<Output = ()>,
 ) -> Result<Summary> {
+    run_with_options(cfg, metrics, shutdown, recovery::Options::default()).await
+}
+
+pub async fn run_with_options(
+    cfg: Config,
+    metrics: Arc<Metrics>,
+    shutdown: impl Future<Output = ()>,
+    options: recovery::Options,
+) -> Result<Summary> {
+    let policy = recovery::policy(&cfg, &options)?;
+    let durable = options.directory.is_some();
+    if let Some(late) = &options.late_topic {
+        anyhow::ensure!(
+            !late.is_empty() && late != &cfg.topic,
+            "late topic must be a separate output"
+        );
+    }
     let assignment = Arc::new(Assignment::default());
     let consumer: StreamConsumer<MetricsContext> = ClientConfig::new()
         .set("bootstrap.servers", &cfg.brokers)
         .set("group.id", &cfg.group)
-        .set("auto.offset.reset", "earliest")
-        .set("enable.auto.commit", "true")
+        .set(
+            "auto.offset.reset",
+            if durable { "error" } else { "earliest" },
+        )
+        .set("enable.auto.commit", if durable { "false" } else { "true" })
         .set("enable.auto.offset.store", "false") // rule 1: we store offsets ourselves
         .set("auto.commit.interval.ms", "1000")
         // a member that dies without leaving loses its partitions after 6 s
@@ -138,10 +159,13 @@ pub async fn run(
             assignment: assignment.clone(),
         })
         .with_context(|| format!("connecting consumer to {}", cfg.brokers))?;
-    consumer.subscribe(&[&cfg.topic]).context("subscribing")?;
+    if !durable {
+        consumer.subscribe(&[&cfg.topic]).context("subscribing")?;
+    }
 
     // one producer for dead letters, alerts and scores, if any has a topic
     let producer: Option<FutureProducer> = if cfg.dead_letter_topic.is_some()
+        || options.late_topic.is_some()
         || cfg.alerts_topic.is_some()
         || cfg.scores_topic.is_some()
     {
@@ -184,6 +208,28 @@ pub async fn run(
         );
         state = state.with_network(live);
     }
+    let mut journal = recovery::Journal::open(&consumer, &cfg, &options, &policy, &mut state)?;
+    if durable {
+        metrics.ready.set(1);
+    }
+    let restored = state.handled();
+    let previous = (
+        state.processed,
+        state.duplicates,
+        state.bad,
+        state.alerts,
+        state.out_of_order,
+        state.behind_partition(),
+        state.graph().stats(),
+    );
+    if let Some(d) = &state.drift
+        && restored > 0
+    {
+        metrics.set_drift(&d.drift());
+    }
+    record_graph(&metrics, &state, previous.6);
+    metrics.accounts.set(state.accounts() as i64);
+    metrics.event_time.set(state.max_ts.unwrap_or_default());
     let mut recorder = match (&cfg.scores_topic, &state.model, &producer) {
         (Some(topic), Some(model), Some(producer)) => {
             let id = model
@@ -201,6 +247,8 @@ pub async fn run(
     }
     let mut dead_lettered = 0u64;
     let mut progress = Progress::new();
+    progress.last_handled = restored;
+    let mut max_lateness = 0;
     let mut first_message: Option<Instant> = None;
     let mut last_message = Instant::now();
     let mut report = tokio::time::interval(cfg.report_every);
@@ -208,7 +256,10 @@ pub async fn run(
     tokio::pin!(shutdown);
 
     loop {
-        if cfg.stop_after.is_some_and(|n| state.handled() >= n) {
+        if cfg
+            .stop_after
+            .is_some_and(|n| state.handled() - restored >= n)
+        {
             break;
         }
         // The idle deadline is its own timer, measured from the last message.
@@ -241,25 +292,35 @@ pub async fn run(
                 if let Some(r) = recorder.as_mut() {
                     r.release(&consumer).await?;
                 }
+                if let Some(j)=&mut journal { j.flush()?; }
             }
             received = consumer.recv() => {
                 let message = received.context("receiving")?;
                 last_message = Instant::now();
                 first_message.get_or_insert(last_message);
-                if let Some(latency) = end_to_end_latency(message.timestamp()) {
-                    metrics.end_to_end_latency.observe(latency);
-                }
                 // partitions just assigned hold the watermark until they deliver
-                if let Some(partitions) = assignment.take() {
+                if !durable && let Some(partitions) = assignment.take() {
                     state.assign(&partitions, last_message);
                 }
                 let partition = u32::try_from(message.partition()).unwrap_or(0);
                 let before = state.graph().stats();
-                let outcome = state.handle(partition, message.payload(), last_message);
-                metrics.handle_time.observe(last_message.elapsed().as_secs_f64());
+                if options.require_ordered && !state.accepts_order(message.payload()) {
+                    anyhow::bail!("input violates (timestamp, tx_id) order at partition {partition} offset {}",message.offset());
+                }
+                let now=match &mut journal {
+                    Some(j)=>j.stage(partition,message.offset(),message.payload(),last_message)?,
+                    None=>last_message,
+                };
+                let outcome = state.handle(partition, message.payload(), now);
+                if let Some(j)=&mut journal && matches!(outcome,Outcome::Bad(_)) { j.mark_bad(); }
+                if let Outcome::Processed{too_late:true,..}=&outcome
+                    && let (Some(producer),Some(topic))=(&producer,&options.late_topic) {
+                    dead_letter(producer,topic,&message,"outside_graph_window").await?;
+                }
                 match outcome {
                     Outcome::Processed { lateness, behind_partition, observation, scored, network, .. } => {
                         metrics.messages.with_label_values(&["processed"]).inc();
+                        max_lateness=max_lateness.max(lateness);
                         metrics.event_lateness.observe(lateness as f64);
                         if lateness > 0 {
                             metrics.out_of_order.inc();
@@ -280,7 +341,7 @@ pub async fn run(
                         }
                         if let Some(d) = &state.drift
                             && scored.is_some()
-                            && d.filled() % DRIFT_EVERY == 0
+                            && state.drift_due()
                         {
                             metrics.set_drift(&d.drift());
                         }
@@ -297,7 +358,7 @@ pub async fn run(
                                     metrics.explain_time.observe(took.as_secs_f64());
                                 }
                                 let threshold = state.model.as_ref().map_or(1.0, Model::threshold);
-                                let alert = alert_json(&message, o, s, threshold, network.as_ref(), state.network.as_ref());
+                                let alert = alert_json(&message, o, s, threshold, network.as_ref(), state.network.as_ref(), &policy);
                                 let because = s
                                     .explanation
                                     .as_deref()
@@ -359,9 +420,20 @@ pub async fn run(
                         }
                     }
                 }
+                metrics.handle_time.observe(last_message.elapsed().as_secs_f64());
+                if let Some(latency) = end_to_end_latency(message.timestamp()) {
+                    metrics.end_to_end_latency.observe(latency);
+                }
                 metrics.accounts.set(state.accounts() as i64);
                 metrics.event_time.set(state.max_ts.unwrap_or_default());
-                match recorder.as_mut() {
+                if let Some(j)=&mut journal {
+                    // Manual assignment uses only the journal for positions. Never
+                    // let a Kafka group commit get ahead of a confirmed segment.
+                    if j.due() {
+                        if let Some(r)=&mut recorder {r.release(&consumer).await?;}
+                        j.flush()?;
+                    }
+                } else { match recorder.as_mut() {
                     // held until the payment's score is confirmed
                     Some(r) => {
                         r.hold(message.topic(), message.partition(), message.offset());
@@ -370,7 +442,7 @@ pub async fn run(
                         }
                     }
                     None => consumer.store_offset_from_message(&message).context("storing offset")?,
-                }
+                }}
             }
         }
     }
@@ -379,30 +451,35 @@ pub async fn run(
     }
 
     // commit whatever was handled since the last automatic commit
-    match consumer.commit_consumer_state(CommitMode::Sync) {
-        Ok(()) | Err(KafkaError::ConsumerCommit(RDKafkaErrorCode::NoOffset)) => {}
-        Err(e) => return Err(e).context("final commit"),
+    if let Some(j) = &mut journal {
+        j.flush()?;
+    } else {
+        match consumer.commit_consumer_state(CommitMode::Sync) {
+            Ok(()) | Err(KafkaError::ConsumerCommit(RDKafkaErrorCode::NoOffset)) => {}
+            Err(e) => return Err(e).context("final commit"),
+        }
     }
     // leave the group now, so its partitions move to another member at once
     // instead of after this one's session times out
+    metrics.ready.set(0);
     consumer.unsubscribe();
     progress.log(&state);
 
     let graph = state.graph().stats();
     Ok(Summary {
-        behind_partition: state.behind_partition(),
+        behind_partition: state.behind_partition() - previous.5,
         window_edges: graph.edges,
-        evicted: graph.evicted,
-        too_late: graph.too_late,
+        evicted: graph.evicted - previous.6.evicted,
+        too_late: graph.too_late - previous.6.too_late,
         scored: metrics.scored.get(),
-        alerts: state.alerts,
+        alerts: state.alerts - previous.3,
         scores_written: recorder.as_ref().map_or(0, |r| r.written),
-        processed: state.processed,
-        duplicates: state.duplicates,
-        bad: state.bad,
+        processed: state.processed - previous.0,
+        duplicates: state.duplicates - previous.1,
+        bad: state.bad - previous.2,
         dead_lettered,
-        out_of_order: state.out_of_order,
-        max_lateness: state.max_lateness,
+        out_of_order: state.out_of_order - previous.4,
+        max_lateness,
         accounts: state.accounts(),
         busy: first_message
             .map(|first| last_message - first)
@@ -455,6 +532,7 @@ fn alert_json(
     threshold: f64,
     network: Option<&NetworkScored>,
     live: Option<&Live>,
+    policy: &serde_json::Value,
 ) -> String {
     let payment: serde_json::Value = msg
         .payload()
@@ -468,11 +546,14 @@ fn alert_json(
             .zip(live)
             .map(|(n, l)| (n.score, l.network.threshold())),
     };
-    alert::alert_json(payment, o, &verdict).to_string()
+    let mut result = alert::alert_json(payment, o, &verdict);
+    result["decision"] = serde_json::json!({
+        "policy":policy, "input_bits":s.input_bits, "partition":msg.partition(),"offset":msg.offset().to_string(),
+        "cycles_truncated":o.cycles.truncated,
+        "scatter_gather_truncated":o.scatter_gather.truncated,
+    });
+    result.to_string()
 }
-
-/// How often (in scored payments) the drift numbers are worked out again.
-const DRIFT_EVERY: usize = 1000;
 
 /// Write an alert, keyed by tx_id, and wait for the broker to confirm it.
 async fn publish_alert(producer: &FutureProducer, topic: &str, tx: u32, alert: &str) -> Result<()> {

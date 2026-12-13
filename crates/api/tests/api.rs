@@ -139,7 +139,8 @@ async fn from_queue_to_verdict() {
 
     // one alert, with its reasons in words
     let (status, alert) = call(app, "GET", &format!("/api/alerts/{first}"), None).await;
-    assert_eq!(status, StatusCode::OK);
+    assert_eq!(status, StatusCode::OK, "{alert}");
+    assert!(alert["decision"].is_null());
     assert_eq!(alert["explanation"].as_array().unwrap().len(), 5);
     assert!(alert["explanation"][0]["text"].is_string());
     assert!(alert["case"].is_null());
@@ -167,15 +168,31 @@ async fn from_queue_to_verdict() {
         (case["status"].as_str(), case["assignee"].as_str()),
         (Some("open"), Some("asha"))
     );
+    assert_eq!(case["revision"], 1);
+    let (status, _) = call(
+        app,
+        "POST",
+        &format!("/api/alerts/{first}/verdict"),
+        Some(json!({"verdict":"false_alarm","analyst":"ravi","revision":0})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(
+        cases::history(&s.state.pg, first as u32)
+            .await
+            .unwrap()
+            .is_empty()
+    );
     let (status, decided) = call(
         app,
         "POST",
         &format!("/api/alerts/{first}/verdict"),
-        Some(json!({"verdict": "needs_more", "analyst": "asha", "note": "ask the bank"})),
+        Some(json!({"verdict": "needs_more", "analyst": "asha", "note": "ask the bank", "revision":1})),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(decided["case"]["status"], "needs_more");
+    assert_eq!(decided["case"]["revision"], 2);
     let (_, decided) = call(
         app,
         "POST",
@@ -283,5 +300,27 @@ async fn from_queue_to_verdict() {
     }
     assert!(!text.contains(&format!("/api/alerts/{first}")));
 
+    // Every row has the same store timestamp. A timestamp-only cursor loses 50.
+    let ch = &s.state.ch;
+    let ms = 2_000_000_000_000i64;
+    ch.query(
+        "INSERT INTO alerts (tx_id,stored_at)
+        SELECT toUInt32(9000000+number), fromUnixTimestamp64Milli(?) FROM numbers(250)",
+    )
+    .bind(ms)
+    .execute()
+    .await
+    .unwrap();
+    let page = detektive_api::data::stored_since(ch, (ms - 1, u32::MAX))
+        .await
+        .unwrap();
+    assert_eq!(page.len(), 200);
+    let (stamp, row) = page.last().unwrap();
+    let rest = detektive_api::data::stored_since(ch, (*stamp, row.tx_id))
+        .await
+        .unwrap();
+    assert_eq!(rest.len(), 50);
+    assert_eq!(rest[0].1.tx_id, 9000200);
+    assert_eq!(rest[49].1.tx_id, 9000249);
     teardown(s).await;
 }

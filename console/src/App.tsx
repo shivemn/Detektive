@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { RevisionConflict } from "./api";
 import { AccountDrawer } from "./components/AccountDrawer";
 import { CaseView } from "./components/CaseView";
 import { Queue } from "./components/Queue";
@@ -62,8 +63,13 @@ export function App({ source }: { source: Source }) {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [fresh, setFresh] = useState<Set<number>>(new Set());
   const [live, setLive] = useState(false);
-  const queryRef = useRef(query);
-  queryRef.current = query;
+  const [snapshot, setSnapshot] = useState(0);
+  const [note, setNote] = useState("");
+  const selection = useRef(selected);
+  selection.current = selected;
+  const generation = useRef(0);
+  const overviewRequest = useRef(0);
+  const refresh = useCallback(() => setSnapshot((n) => n + 1), []);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -72,30 +78,39 @@ export function App({ source }: { source: Source }) {
   useEffect(() => remember("analyst", analyst), [analyst]);
 
   const refreshOverview = useCallback(() => {
-    source.overview().then(setOverview, (e) => setLoadError(message(e)));
+    const id = ++overviewRequest.current;
+    source.overview().then(
+      (o) => { if (overviewRequest.current === id) setOverview(o); },
+      (e) => { if (overviewRequest.current === id) setLoadError(message(e)); },
+    );
   }, [source]);
-  useEffect(refreshOverview, [refreshOverview]);
+  useEffect(refreshOverview, [refreshOverview, snapshot]);
 
-  // the queue, whenever the filter changes
+  // Periodic snapshots also reconcile late inserts and other analysts' work.
+  const previousQuery = useRef<QueueQuery | null>(null);
   useEffect(() => {
     let stale = false;
+    const ticket = generation.current;
     source.queue(query).then(
       (r) => {
-        if (stale) return;
+        if (stale || ticket !== generation.current) return;
+        const changed = previousQuery.current !== query;
+        previousQuery.current = query;
         setRows(r);
         setLoadError(null);
-        setSelected((s) => (s != null && r.some((x) => x.tx_id === s) ? s : (r[0]?.tx_id ?? null)));
+        setSelected((s) => (s != null && (!changed || r.some((x) => x.tx_id === s)) ? s : (r[0]?.tx_id ?? null)));
       },
       (e) => !stale && setLoadError(message(e)),
     );
     return () => {
       stale = true;
     };
-  }, [source, query]);
+  }, [source, query, snapshot]);
 
   // the selected alert and the payments around it
   useEffect(() => {
     setAlert(null);
+    setNote("");
     setGraph(null);
     setError(null);
     setHovered(null);
@@ -119,26 +134,46 @@ export function App({ source }: { source: Source }) {
     };
   }, [source, accountId]);
 
-  // new alerts as they are stored
+  // Treat SSE as a change notification. A snapshot supplies canonical case
+  // status and counts, even on redelivery, reconnect or a burst of alerts.
   useEffect(() => {
-    setLive(true);
+    let pending: number | undefined;
+    let clear: number | undefined;
+    const notify = () => {
+      pending ??= window.setTimeout(() => {
+        pending = undefined;
+        refresh();
+      }, 250);
+    };
+    const periodic = source.demo ? undefined : window.setInterval(refresh, 30000);
     const stop = source.live((a) => {
-      const row: QueueRow = { ...a, status: "open", assignee: null };
-      setOverview((o) => (o ? (o.sample != null ? { ...o, sample: o.sample + 1 } : { ...o, alerts: o.alerts + 1 }) : o));
-      if (!matches(queryRef.current, row)) return;
-      setRows((r) => (r.some((x) => x.tx_id === row.tx_id) ? r : [...r, row].sort((x, y) => y.score - x.score)));
-      setFresh((f) => new Set(f).add(row.tx_id));
-      setTimeout(() => setFresh((f) => {
-        const next = new Set(f);
-        next.delete(row.tx_id);
-        return next;
-      }), 3000);
+      notify();
+      setFresh((prev) => new Set([...prev, a.tx_id].slice(-500)));
+      window.clearTimeout(clear);
+      clear = window.setTimeout(() => setFresh(new Set()), 3000);
+    }, (up) => {
+      setLive(up);
+      if (up) notify();
     });
     return () => {
-      setLive(false);
+      window.clearTimeout(pending);
+      window.clearTimeout(clear);
+      window.clearInterval(periodic);
       stop();
     };
-  }, [source]);
+  }, [source, refresh]);
+
+  const failedWrite = useCallback(async (e: unknown, id: number) => {
+    if (selection.current !== id) return;
+    setError(message(e));
+    if (e instanceof RevisionConflict) {
+      try {
+        const latest = await source.alert(id);
+        if (selection.current === id) setAlert(latest);
+        refresh();
+      } catch (err) { setError(message(err)); }
+    }
+  }, [source, refresh]);
 
   const move = useCallback(
     (step: number) => {
@@ -156,7 +191,11 @@ export function App({ source }: { source: Source }) {
       setBusy(true);
       setError(null);
       try {
-        const d = await source.verdict(alert.tx_id, verdict, analyst.trim(), note);
+        const d = await source.verdict(alert.tx_id, verdict, analyst.trim(), note, alert.case?.revision ?? 0);
+        generation.current++;
+        refresh();
+        if (selection.current !== alert.tx_id) return;
+        setNote("");
         setAlert({ ...alert, case: d.case, history: d.history });
         const id = alert.tx_id;
         const i = rows.findIndex((r) => r.tx_id === id);
@@ -167,33 +206,37 @@ export function App({ source }: { source: Source }) {
         if (!kept.some((r) => r.tx_id === id)) setSelected(kept[Math.min(i, kept.length - 1)]?.tx_id ?? null);
         refreshOverview();
       } catch (e) {
-        setError(message(e));
+        await failedWrite(e, alert.tx_id);
       } finally {
         setBusy(false);
       }
     },
-    [alert, busy, analyst, source, rows, query, refreshOverview],
+    [alert, busy, analyst, source, rows, query, refreshOverview, refresh, failedWrite],
   );
 
   const take = useCallback(async () => {
     if (!alert || busy || analyst.trim() === "") return;
     setBusy(true);
     try {
-      const c = await source.assign(alert.tx_id, analyst.trim());
+      const c = await source.assign(alert.tx_id, analyst.trim(), alert.case?.revision ?? 0);
+      generation.current++;
+      refresh();
+      if (selection.current !== alert.tx_id) return;
+      setError(null);
       setAlert({ ...alert, case: c });
       setRows((r) => r.map((x) => (x.tx_id === c.alert_id ? { ...x, assignee: c.assignee } : x)));
     } catch (e) {
-      setError(message(e));
+      await failedWrite(e, alert.tx_id);
     } finally {
       setBusy(false);
     }
-  }, [alert, busy, analyst, source]);
+  }, [alert, busy, analyst, source, refresh, failedWrite]);
 
   // the queue is worked from the keyboard
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement;
-      if (t.closest("input, textarea, select") || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (t.closest("input, textarea, select, dialog") || document.querySelector("dialog[open]") || e.metaKey || e.ctrlKey || e.altKey) return;
       switch (e.key.toLowerCase()) {
         case "escape":
           setAccountId(null);
@@ -205,13 +248,13 @@ export function App({ source }: { source: Source }) {
           move(-1);
           break;
         case "g":
-          decide("genuine", "");
+          decide("genuine", note);
           break;
         case "f":
-          decide("false_alarm", "");
+          decide("false_alarm", note);
           break;
         case "n":
-          decide("needs_more", "");
+          decide("needs_more", note);
           break;
         case "a":
           take();
@@ -223,7 +266,7 @@ export function App({ source }: { source: Source }) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [move, decide, take]);
+  }, [move, decide, take, note]);
 
   const open = useCallback((id: number) => {
     setSelected(id);
@@ -254,8 +297,7 @@ export function App({ source }: { source: Source }) {
         />
         {source.demo && (
           <div className="banner">
-            A recorded demo: alerts from the IBM AML HI-Small dataset (synthetic, not real payments), scored by
-            Detektive. Decisions are kept only while this page is open.
+            Recorded demo · Selected synthetic payments scored by Detektive. The model report uses a separate test period. Decisions last only for this visit.
           </div>
         )}
         {source.local && (
@@ -296,7 +338,7 @@ export function App({ source }: { source: Source }) {
             ← All alerts
           </button>
           {alert ? (
-            <CaseView alert={alert} graph={graph} highlight={highlight} theme={theme} onAccount={setAccountId} />
+            <CaseView key={alert.tx_id} rows={rows} onSelect={open} alert={alert} graph={graph} highlight={highlight} theme={theme} onAccount={setAccountId} />
           ) : (
             <div className="empty">{selected == null ? "No alert selected." : "Loading the alert…"}</div>
           )}
@@ -310,6 +352,8 @@ export function App({ source }: { source: Source }) {
               error={error}
               hovered={hovered}
               onHover={setHovered}
+              note={note}
+              setNote={setNote}
               onVerdict={decide}
               onAssign={take}
             />

@@ -1,10 +1,11 @@
-import { useState } from "react";
 import { STATUS_LABEL, when } from "../format";
 import type { AlertView, Decision } from "../types";
 
 interface Props {
   alert: AlertView;
   analyst: string;
+  note: string;
+  setNote: (text: string) => void;
   busy: boolean;
   error: string | null;
   hovered: string | null;
@@ -20,8 +21,7 @@ const VERDICTS: { v: Decision; label: string; key: string }[] = [
 ];
 
 /// Why it fired, what the graph shows, and the decision.
-export function Side({ alert, analyst, busy, error, hovered, onHover, onVerdict, onAssign }: Props) {
-  const [note, setNote] = useState("");
+export function Side({ alert, analyst, note, setNote, busy, error, hovered, onHover, onVerdict, onAssign }: Props) {
   const reasons = alert.explanation ?? [];
   const largest = Math.max(0.01, ...reasons.map((r) => Math.abs(r.log_odds)));
   const status = alert.case?.status ?? "open";
@@ -31,6 +31,17 @@ export function Side({ alert, analyst, busy, error, hovered, onHover, onVerdict,
     <div className="side">
       <section>
         <h3 className="pane-title">Why it fired</h3>
+        <details className="provenance">
+          <summary>Tree threshold · decision record</summary>
+          {alert.decision?.policy ? <>
+            <p>{alert.decision.policy.version} · {alert.decision.policy.order} order</p>
+            <p>Source {alert.decision.policy.source} · partition {alert.decision.partition} · offset {alert.decision.offset}</p>
+            <p>Tree bundle SHA-256<br/><code>{alert.decision.policy.tree_sha256 ?? "Unavailable"}</code></p>
+            {(alert.decision.cycles_truncated || alert.decision.scatter_gather_truncated) &&
+              <p className="error">A graph search reached its limit. Pattern counts may be incomplete.</p>}
+          </> : <p>This recording has no saved policy fingerprint.</p>}
+          <a download={`detektive-${alert.tx_id}.json`} href={`data:application/json;charset=utf-8,${encodeURIComponent(JSON.stringify(alert, null, 2))}`}>Download alert and case history</a>
+        </details>
         {reasons.length === 0 && <p className="muted">The model gave no reasons for this alert.</p>}
         <ul className="reasons">
           {reasons.map((r) => (
@@ -93,7 +104,6 @@ export function Side({ alert, analyst, busy, error, hovered, onHover, onVerdict,
               disabled={busy || noName}
               onClick={() => {
                 onVerdict(v, note);
-                setNote("");
               }}
             >
               <span>{label}</span> <kbd>{key}</kbd>
@@ -101,6 +111,8 @@ export function Side({ alert, analyst, busy, error, hovered, onHover, onVerdict,
           ))}
         </div>
         <textarea
+          disabled={busy}
+          aria-label="Decision note"
           className="note"
           placeholder="Note for the record (optional)"
           value={note}

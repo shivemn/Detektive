@@ -1,3 +1,6 @@
+import { useEffect, useMemo, useState } from "react";
+import { frame, related, sequence } from "../investigation";
+import type { QueueRow } from "../types";
 import { PATTERN_LABEL, account, before, inr, money, paymentFormat, score, short, when } from "../format";
 import { patternEdges } from "../layout";
 import type { AlertView, Graph } from "../types";
@@ -7,6 +10,8 @@ import { Score } from "./Score";
 interface Props {
   alert: AlertView;
   graph: Graph | null;
+  rows: QueueRow[];
+  onSelect: (id: number) => void;
   highlight: Set<number> | null;
   theme: string;
   onAccount: (id: number) => void;
@@ -14,8 +19,22 @@ interface Props {
 
 /// The middle pane: the alerted payment, the ring drawn in time order, and
 /// the pattern's payments as a timeline.
-export function CaseView({ alert, graph, highlight, theme, onAccount }: Props) {
-  const steps = graph ? patternEdges(graph) : [];
+export function CaseView({ alert, graph, highlight, theme, onAccount, rows, onSelect }: Props) {
+  const [index, setIndex] = useState<number | null>(null);
+  const [playing, setPlaying] = useState(false);
+  const ordered = useMemo(() => graph ? sequence(graph) : [], [graph]);
+  const total = ordered.length;
+  const step = index ?? total;
+  const visible = useMemo(() => graph && step < total ? frame(graph, ordered, step) : graph,
+    [graph, ordered, step, total]);
+  const steps = visible ? patternEdges(visible) : [];
+  const links = related(alert, rows);
+  useEffect(() => {
+    if (!playing) return;
+    if (step >= total) { setPlaying(false); return; }
+    const timer = window.setTimeout(() => setIndex(step + 1), 700);
+    return () => window.clearTimeout(timer);
+  }, [playing, step, total]);
   return (
     <div className="case">
       <div className="case-head">
@@ -43,11 +62,11 @@ export function CaseView({ alert, graph, highlight, theme, onAccount }: Props) {
             {PATTERN_LABEL[alert.pattern]}
           </span>
           <div className="line faint">
-            threshold <span className="num">{score(alert.threshold)}</span>
+            Tree threshold <span className="num">{score(alert.threshold)}</span>
           </div>
           {alert.network_score != null && (
             <div className="line faint" title="The graph network runs in shadow: shown, never the reason for an alert">
-              network <span className="num">{score(alert.network_score)}</span>
+              Shadow network <span className="num">{score(alert.network_score)}</span>
               {alert.network_threshold != null && alert.network_score >= alert.network_threshold
                 ? " (would alert)"
                 : " (would not alert)"}
@@ -57,11 +76,22 @@ export function CaseView({ alert, graph, highlight, theme, onAccount }: Props) {
       </div>
 
       <div className="graph-wrap">
-        {graph ? (
-          <CaseGraph graph={graph} alert={alert} highlight={highlight} theme={theme} onAccount={onAccount} />
+        {visible ? (
+          <CaseGraph graph={visible} alert={alert} highlight={highlight} theme={theme} onAccount={onAccount} />
         ) : (
           <div className="empty">Drawing the payments around it…</div>
         )}
+        {total > 1 && <div className="playback">
+          <button onClick={() => {
+            if (step === total) setIndex(1);
+            setPlaying(!playing);
+          }}>{playing ? "Pause" : step === total ? "Replay" : "Play"}</button>
+          <input type="range" min={1} max={total} value={step} aria-label="Reconstructed payment sequence"
+            onChange={(e) => { setPlaying(false); setIndex(e.currentTarget.valueAsNumber); }} />
+          <span className="num">{step} / {total}</span>
+          <button onClick={() => { setPlaying(false); setIndex(null); }} disabled={step === total}>End</button>
+          <small>Reconstructed · {short(ordered[step-1].ts)} IST · score and reasons stay fixed</small>
+        </div>}
         <div className="legend">
           <span style={{ ["--hue" as string]: `var(--p-${alert.pattern})` }}>
             <i />
@@ -80,6 +110,12 @@ export function CaseView({ alert, graph, highlight, theme, onAccount }: Props) {
       </div>
 
       <div className="timeline">
+        {links.length > 0 && <details className="connections">
+          <summary>{links.length} related {links.length === 1 ? "alert" : "alerts"} in this queue · shared accounts</summary>
+          {links.map((r) => <button key={r.tx_id} className="ghost num" onClick={() => onSelect(r.tx_id)}>
+            #{r.tx_id} · {account(r.src)} → {account(r.dst)} · {score(r.score)}
+          </button>)}
+        </details>}
         <h3 className="pane-title">How the money moved</h3>
         <table>
           <thead>

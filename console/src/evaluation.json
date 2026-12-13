@@ -1,0 +1,136 @@
+{
+  "dataset": "HI-Small",
+  "model": "2026-11-28T07:20:10Z",
+  "start": "2022/09/08 16:12",
+  "end": "2022/09/11 00:00",
+  "transactions": 1014774,
+  "tail": {
+    "rows": 1108,
+    "positive": 655
+  },
+  "positive": 1143,
+  "listed": 684,
+  "attempts": 183,
+  "threshold": 0.1611056120249395,
+  "alerts": 525,
+  "tp": 358,
+  "listedHits": 355,
+  "unlistedHits": 3,
+  "shared": 232,
+  "attemptsTouched": 143,
+  "brier": 0.0008564737767517186,
+  "ece": 0.0004687946500246609,
+  "reliability": [
+    {
+      "lower": 0,
+      "count": 1013955,
+      "sum": 388.64413046792936,
+      "hits": 711
+    },
+    {
+      "lower": 0.1,
+      "count": 381,
+      "sum": 52.7597487298216,
+      "hits": 108
+    },
+    {
+      "lower": 0.2,
+      "count": 125,
+      "sum": 30.898100762719825,
+      "hits": 63
+    },
+    {
+      "lower": 0.3,
+      "count": 77,
+      "sum": 26.44052983866198,
+      "hits": 50
+    },
+    {
+      "lower": 0.4,
+      "count": 43,
+      "sum": 19.523696140577034,
+      "hits": 30
+    },
+    {
+      "lower": 0.5,
+      "count": 31,
+      "sum": 16.951014685999937,
+      "hits": 25
+    },
+    {
+      "lower": 0.6,
+      "count": 32,
+      "sum": 20.534636190709982,
+      "hits": 32
+    },
+    {
+      "lower": 0.7,
+      "count": 36,
+      "sum": 27.15431069552494,
+      "hits": 34
+    },
+    {
+      "lower": 0.8,
+      "count": 48,
+      "sum": 40.74744162869461,
+      "hits": 45
+    },
+    {
+      "lower": 0.9,
+      "count": 46,
+      "sum": 43.62576867523545,
+      "hits": 45
+    }
+  ],
+  "budget": [
+    {
+      "k": 50,
+      "excludeShared": false,
+      "reviewed": 150,
+      "positives": 136,
+      "attemptsTouched": 81
+    },
+    {
+      "k": 50,
+      "excludeShared": true,
+      "reviewed": 150,
+      "positives": 117,
+      "attemptsTouched": 86
+    },
+    {
+      "k": 100,
+      "excludeShared": false,
+      "reviewed": 300,
+      "positives": 234,
+      "attemptsTouched": 114
+    },
+    {
+      "k": 100,
+      "excludeShared": true,
+      "reviewed": 300,
+      "positives": 184,
+      "attemptsTouched": 110
+    },
+    {
+      "k": 250,
+      "excludeShared": false,
+      "reviewed": 750,
+      "positives": 409,
+      "attemptsTouched": 149
+    },
+    {
+      "k": 250,
+      "excludeShared": true,
+      "reviewed": 750,
+      "positives": 271,
+      "attemptsTouched": 141
+    }
+  ],
+  "hashes": {
+    "models/model.json": "b25b10d41e959f2fb76aed74aa5972c2f04f7283001302a36d50df10b06d5957",
+    "models/model.onnx": "e233d31c4c711773633ae86acf837e7d5e021d9c86c9d6f5f46a19f1bcacbf0d",
+    "models/scores.csv": "1a0d1e41ec8b716a363a101cabf6ce452bbc8c185cd33b11afa6e95f8b2fdbd4",
+    "data/raw/HI-Small_Trans.csv": "b19d39f515523373f991b689c07e11e7b0b95c17a2c27a87d91584ae16c5b040",
+    "data/raw/HI-Small_Patterns.txt": "7c5029d7ff0baaf01dba98d9ac2c51c98de288bc37317f4ee5edc44eeef3cb37"
+  }
+}

@@ -425,16 +425,25 @@ async fn alerts_reach_the_alerts_topic_and_match_lightgbm() {
     let brokers = cluster.bootstrap_servers();
     publish_to(&brokers, "payments-one", &data.transactions);
 
-    let summary = consume(Config {
-        topic: "payments-one".to_owned(),
-        stop_after: Some(data.transactions.len() as u64),
-        model: Some(model),
-        network: Some(fixtures.join("network")),
-        drift_window: 1000,
-        alerts_topic: Some("alerts".to_owned()),
-        ..config(&brokers, "scoring")
-    })
-    .await;
+    let summary = detektive_consumer::run_with_options(
+        Config {
+            topic: "payments-one".to_owned(),
+            stop_after: Some(data.transactions.len() as u64),
+            model: Some(model),
+            network: Some(fixtures.join("network")),
+            drift_window: 1000,
+            alerts_topic: Some("alerts".to_owned()),
+            ..config(&brokers, "scoring")
+        },
+        Arc::new(Metrics::new().unwrap()),
+        std::future::pending(),
+        detektive_consumer::recovery::Options {
+            model_dir: Some(fixtures.clone()),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
     assert_eq!(summary.scored, data.transactions.len() as u64);
     assert!(summary.alerts > 0);
 
@@ -445,6 +454,8 @@ async fn alerts_reach_the_alerts_topic_and_match_lightgbm() {
         .create()
         .unwrap();
     reader.subscribe(&["alerts"]).unwrap();
+    let verifier = detektive_score::Model::load(&fixtures).unwrap();
+    let digest = detektive_consumer::recovery::tree_hash(&fixtures).unwrap();
     let mut alerted = HashSet::new();
     let deadline = std::time::Instant::now() + Duration::from_secs(30);
     while std::time::Instant::now() < deadline {
@@ -452,6 +463,15 @@ async fn alerts_reach_the_alerts_topic_and_match_lightgbm() {
             let alert: serde_json::Value = serde_json::from_slice(m.payload().unwrap()).unwrap();
             assert!(alert["score"].as_f64().unwrap() >= threshold);
             assert_eq!(alert["payment"]["tx_id"], alert["tx_id"]);
+            assert_eq!(alert["decision"]["policy"]["active"], "tree");
+            detektive_consumer::recovery::verify_with_model(&verifier, &digest, &alert).unwrap();
+            if alerted.is_empty() {
+                detektive_consumer::recovery::verify_alert(&fixtures, &alert).unwrap();
+                let mut altered = alert.clone();
+                altered["score"] = serde_json::json!(0.);
+                assert!(detektive_consumer::recovery::verify_alert(&fixtures, &altered).is_err());
+            }
+            assert!(alert["decision"]["offset"].is_string());
             // the test model explains itself: five reasons, in words
             let reasons = alert["explanation"]["reasons"].as_array().unwrap();
             assert_eq!(reasons.len(), 5);
@@ -591,4 +611,44 @@ async fn shadow_mode_writes_every_score_and_no_alert() {
     })
     .await;
     assert_eq!(again.processed, 0);
+}
+
+#[tokio::test]
+async fn journal_resumes_at_next_offsets_and_keeps_seen_transactions() {
+    let (_cluster, brokers) = cluster();
+    let path = std::env::temp_dir().join(format!(
+        "detektive-restart-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let options = detektive_consumer::recovery::Options {
+        source: Some("test-v1".into()),
+        directory: Some(path.clone()),
+        ..Default::default()
+    };
+    let txs = transactions(12);
+    let run_batch = |n| {
+        detektive_consumer::run_with_options(
+            Config {
+                stop_after: Some(n),
+                ..config(&brokers, "durable")
+            },
+            Arc::new(Metrics::new().unwrap()),
+            std::future::pending(),
+            options.clone(),
+        )
+    };
+    publish(&brokers, &txs[..6]);
+    let first = run_batch(6).await.unwrap();
+    assert_eq!(first.processed, 6);
+    publish(&brokers, &txs[5..]);
+    let rest = run_batch(7).await.unwrap();
+    assert_eq!(
+        (rest.processed, rest.duplicates, rest.window_edges),
+        (6, 1, 12)
+    );
+    std::fs::remove_dir_all(path).unwrap();
 }

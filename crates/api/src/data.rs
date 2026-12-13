@@ -28,6 +28,12 @@ pub struct AlertSummary {
     pub scatter_gather: u32,
 }
 
+fn serialize_decision<S: serde::Serializer>(value: &str, s: S) -> Result<S::Ok, S::Error> {
+    serde_json::from_str::<serde_json::Value>(value)
+        .ok()
+        .serialize(s)
+}
+
 /// One alert with everything the case view needs.
 #[derive(Debug, Clone, PartialEq, Row, Serialize, Deserialize)]
 pub struct AlertDetail {
@@ -51,6 +57,8 @@ pub struct AlertDetail {
     pub scatter_gather: u32,
     pub ring: Vec<u32>,
     pub reasons: String,
+    #[serde(serialize_with = "serialize_decision")]
+    pub decision: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Row, Serialize, Deserialize)]
@@ -104,7 +112,7 @@ pub async fn list(ch: &Client, f: &Filter) -> Result<Vec<AlertSummary>> {
 
 pub async fn detail(ch: &Client, tx: u32) -> Result<Option<AlertDetail>> {
     Ok(ch
-        .query("SELECT ?fields FROM alerts FINAL WHERE tx_id = ?")
+        .query("SELECT ?fields FROM (SELECT *, JSONExtractRaw(alert, 'decision') AS decision FROM alerts FINAL WHERE tx_id = ?)")
         .bind(tx)
         .fetch_optional()
         .await?)
@@ -182,9 +190,10 @@ pub async fn totals(ch: &Client) -> Result<Totals> {
     })
 }
 
-/// Alerts stored after `after` (milliseconds since the epoch), oldest first,
-/// with when each was stored.
-pub async fn stored_since(ch: &Client, after_ms: i64) -> Result<Vec<(i64, AlertSummary)>> {
+pub const LIVE_PAGE: usize = 200;
+
+/// The tie breaker is essential for multi-row inserts with one stored_at.
+pub async fn stored_since(ch: &Client, after: (i64, u32)) -> Result<Vec<(i64, AlertSummary)>> {
     #[derive(Row, Deserialize)]
     struct Stamp {
         stored_ms: i64,
@@ -193,10 +202,12 @@ pub async fn stored_since(ch: &Client, after_ms: i64) -> Result<Vec<(i64, AlertS
     let stamps: Vec<Stamp> = ch
         .query(
             "SELECT toUnixTimestamp64Milli(stored_at) AS stored_ms, tx_id
-             FROM alerts WHERE stored_at > fromUnixTimestamp64Milli(?)
-             ORDER BY stored_at LIMIT 200",
+             FROM alerts FINAL WHERE (stored_at, tx_id) > (fromUnixTimestamp64Milli(?), toUInt32(?))
+             ORDER BY stored_at, tx_id LIMIT ?",
         )
-        .bind(after_ms)
+        .bind(after.0)
+        .bind(after.1)
+        .bind(LIVE_PAGE as u64)
         .fetch_all()
         .await?;
     if stamps.is_empty() {
@@ -207,7 +218,7 @@ pub async fn stored_since(ch: &Client, after_ms: i64) -> Result<Vec<(i64, AlertS
         ch,
         &Filter {
             only: Some(ids),
-            limit: 200,
+            limit: LIVE_PAGE as u64,
             ..Filter::default()
         },
     )
