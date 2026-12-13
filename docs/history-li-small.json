@@ -1,0 +1,846 @@
+{
+  "dataset": "LI-Small_Trans",
+  "matrix": {
+    "features": [
+      "log_amount_paid",
+      "log_amount_received",
+      "amount_ratio",
+      "cross_currency",
+      "same_bank",
+      "self_transfer",
+      "hour",
+      "weekday",
+      "payment_format",
+      "payment_currency",
+      "receiving_currency",
+      "src_out_degree",
+      "src_fan_out",
+      "src_in_degree",
+      "src_fan_in",
+      "dst_in_degree",
+      "dst_fan_in",
+      "dst_out_degree",
+      "dst_fan_out",
+      "pair_count",
+      "cycles",
+      "shortest_cycle",
+      "src_cycles",
+      "dst_cycles",
+      "ring_repeats",
+      "ring_one_format",
+      "ring_amount_ratio",
+      "scatter_gather",
+      "src_gather_scatter",
+      "dst_gather_scatter",
+      "src_out_count_1h",
+      "src_out_count_24h",
+      "src_out_minutes",
+      "src_out_same_method",
+      "src_out_same_peer",
+      "src_out_log_amount_delta",
+      "dst_out_count_1h",
+      "dst_out_count_24h",
+      "dst_out_minutes",
+      "dst_out_same_method",
+      "dst_out_same_peer",
+      "dst_out_log_amount_delta",
+      "src_in_count_1h",
+      "src_in_count_24h",
+      "src_in_minutes",
+      "src_in_same_method",
+      "src_in_same_peer",
+      "src_in_log_amount_delta",
+      "dst_in_count_1h",
+      "dst_in_count_24h",
+      "dst_in_minutes",
+      "dst_in_same_method",
+      "dst_in_same_peer",
+      "dst_in_log_amount_delta"
+    ],
+    "split": {
+      "val_start": "2022-09-06 13:32:00",
+      "test_start": "2022-09-08 16:06:00",
+      "train": {
+        "rows": 4154408,
+        "share": 0.6,
+        "laundering": 1813,
+        "laundering_rate": 0.000436
+      },
+      "val": {
+        "rows": 1384589,
+        "share": 0.2,
+        "laundering": 827,
+        "laundering_rate": 0.000597
+      },
+      "test": {
+        "rows": 1385052,
+        "share": 0.2,
+        "laundering": 925,
+        "laundering_rate": 0.000668
+      },
+      "sparse_tail_start": "2022-09-11 00:00:00"
+    },
+    "transfer": true,
+    "raw_sha256": "f7a9940339c78b5d1476071505b5867c0f5319640b9c4279d13f531bf965319d",
+    "graph_sha256": "e1463ca22f31febaa218e2c5a6c17ac2f8667df9cfdb6b584655a92abf1e8318"
+  },
+  "patterns_sha256": "bf570d339be526859c749b1cc5b1303e77982c2de7fdc6dc89796a734b5ad9f3",
+  "locked_sha256": "370fb257c0da51bba7840381ff3a97132afdc835a1764aec3d116bd1bac57ab2",
+  "runs": {
+    "baseline": {
+      "threshold": 0.1611056120249395,
+      "without_tail": {
+        "f1": 0.17832167832167833,
+        "precision": 0.28895184135977336,
+        "recall": 0.12895069532237674,
+        "alerts": 353,
+        "tp": 102,
+        "fp": 251,
+        "fn": 689,
+        "pr_auc": 0.12084649038507143
+      },
+      "including_tail": {
+        "f1": 0.2898550724637681,
+        "precision": 0.43956043956043955,
+        "recall": 0.21621621621621623,
+        "alerts": 455,
+        "tp": 200,
+        "fp": 255,
+        "fn": 725,
+        "pr_auc": 0.23240008653409397
+      },
+      "unlisted": 582,
+      "unlisted_hits": 4,
+      "attempts": 59,
+      "attempts_hit": 37,
+      "budget": {
+        "50": {
+          "reviewed": 150,
+          "tp": 74,
+          "precision": 0.49333333333333335,
+          "recall": 0.09355246523388117,
+          "unlisted_hits": 1,
+          "attempts": 30
+        },
+        "100": {
+          "reviewed": 300,
+          "tp": 93,
+          "precision": 0.31,
+          "recall": 0.11757269279393173,
+          "unlisted_hits": 3,
+          "attempts": 37
+        },
+        "250": {
+          "reviewed": 750,
+          "tp": 128,
+          "precision": 0.17066666666666666,
+          "recall": 0.16182048040455121,
+          "unlisted_hits": 12,
+          "attempts": 45
+        }
+      },
+      "positives_gained": 0,
+      "positives_lost": 0,
+      "by_method": {
+        "ACH": {
+          "positives": 586,
+          "tp": 102,
+          "alerts": 353,
+          "unlisted": 378,
+          "unlisted_hits": 4
+        },
+        "Bitcoin": {
+          "positives": 21,
+          "tp": 0,
+          "alerts": 0,
+          "unlisted": 20,
+          "unlisted_hits": 0
+        },
+        "Cash": {
+          "positives": 22,
+          "tp": 0,
+          "alerts": 0,
+          "unlisted": 22,
+          "unlisted_hits": 0
+        },
+        "Cheque": {
+          "positives": 107,
+          "tp": 0,
+          "alerts": 0,
+          "unlisted": 107,
+          "unlisted_hits": 0
+        },
+        "Credit Card": {
+          "positives": 55,
+          "tp": 0,
+          "alerts": 0,
+          "unlisted": 55,
+          "unlisted_hits": 0
+        },
+        "Wire": {
+          "positives": 0,
+          "tp": 0,
+          "alerts": 0,
+          "unlisted": 0,
+          "unlisted_hits": 0
+        }
+      }
+    },
+    "history_0": {
+      "threshold": 0.6051108927585571,
+      "without_tail": {
+        "f1": 0.25711662075298436,
+        "precision": 0.4697986577181208,
+        "recall": 0.17699115044247787,
+        "alerts": 298,
+        "tp": 140,
+        "fp": 158,
+        "fn": 651,
+        "pr_auc": 0.1900919865074947
+      },
+      "including_tail": {
+        "f1": 0.37070254110612855,
+        "precision": 0.6004842615012107,
+        "recall": 0.2681081081081081,
+        "alerts": 413,
+        "tp": 248,
+        "fp": 165,
+        "fn": 677,
+        "pr_auc": 0.3022720384554099
+      },
+      "unlisted": 582,
+      "unlisted_hits": 3,
+      "attempts": 59,
+      "attempts_hit": 38,
+      "budget": {
+        "50": {
+          "reviewed": 150,
+          "tp": 102,
+          "precision": 0.68,
+          "recall": 0.12895069532237674,
+          "unlisted_hits": 2,
+          "attempts": 39
+        },
+        "100": {
+          "reviewed": 300,
+          "tp": 136,
+          "precision": 0.4533333333333333,
+          "recall": 0.17193426042983564,
+          "unlisted_hits": 5,
+          "attempts": 41
+        },
+        "250": {
+          "reviewed": 750,
+          "tp": 172,
+          "precision": 0.22933333333333333,
+          "recall": 0.21744627054361568,
+          "unlisted_hits": 15,
+          "attempts": 46
+        }
+      },
+      "positives_gained": 54,
+      "positives_lost": 16,
+      "by_method": {
+        "ACH": {
+          "positives": 586,
+          "tp": 140,
+          "alerts": 298,
+          "unlisted": 378,
+          "unlisted_hits": 3
+        },
+        "Bitcoin": {
+          "positives": 21,
+          "tp": 0,
+          "alerts": 0,
+          "unlisted": 20,
+          "unlisted_hits": 0
+        },
+        "Cash": {
+          "positives": 22,
+          "tp": 0,
+          "alerts": 0,
+          "unlisted": 22,
+          "unlisted_hits": 0
+        },
+        "Cheque": {
+          "positives": 107,
+          "tp": 0,
+          "alerts": 0,
+          "unlisted": 107,
+          "unlisted_hits": 0
+        },
+        "Credit Card": {
+          "positives": 55,
+          "tp": 0,
+          "alerts": 0,
+          "unlisted": 55,
+          "unlisted_hits": 0
+        },
+        "Wire": {
+          "positives": 0,
+          "tp": 0,
+          "alerts": 0,
+          "unlisted": 0,
+          "unlisted_hits": 0
+        }
+      }
+    },
+    "control_0": {
+      "threshold": 0.525637899229219,
+      "without_tail": {
+        "f1": 0.15663643858202803,
+        "precision": 0.22511848341232227,
+        "recall": 0.12010113780025285,
+        "alerts": 422,
+        "tp": 95,
+        "fp": 327,
+        "fn": 696,
+        "pr_auc": 0.10589783485874378
+      },
+      "including_tail": {
+        "f1": 0.2579750346740638,
+        "precision": 0.3597678916827853,
+        "recall": 0.20108108108108108,
+        "alerts": 517,
+        "tp": 186,
+        "fp": 331,
+        "fn": 739,
+        "pr_auc": 0.20634560998950122
+      },
+      "unlisted": 582,
+      "unlisted_hits": 7,
+      "attempts": 59,
+      "attempts_hit": 34,
+      "budget": {
+        "50": {
+          "reviewed": 150,
+          "tp": 63,
+          "precision": 0.42,
+          "recall": 0.07964601769911504,
+          "unlisted_hits": 0,
+          "attempts": 32
+        },
+        "100": {
+          "reviewed": 300,
+          "tp": 90,
+          "precision": 0.3,
+          "recall": 0.11378002528445007,
+          "unlisted_hits": 8,
+          "attempts": 35
+        },
+        "250": {
+          "reviewed": 750,
+          "tp": 116,
+          "precision": 0.15466666666666667,
+          "recall": 0.14664981036662453,
+          "unlisted_hits": 13,
+          "attempts": 42
+        }
+      },
+      "positives_gained": 5,
+      "positives_lost": 12,
+      "by_method": {
+        "ACH": {
+          "positives": 586,
+          "tp": 95,
+          "alerts": 422,
+          "unlisted": 378,
+          "unlisted_hits": 7
+        },
+        "Bitcoin": {
+          "positives": 21,
+          "tp": 0,
+          "alerts": 0,
+          "unlisted": 20,
+          "unlisted_hits": 0
+        },
+        "Cash": {
+          "positives": 22,
+          "tp": 0,
+          "alerts": 0,
+          "unlisted": 22,
+          "unlisted_hits": 0
+        },
+        "Cheque": {
+          "positives": 107,
+          "tp": 0,
+          "alerts": 0,
+          "unlisted": 107,
+          "unlisted_hits": 0
+        },
+        "Credit Card": {
+          "positives": 55,
+          "tp": 0,
+          "alerts": 0,
+          "unlisted": 55,
+          "unlisted_hits": 0
+        },
+        "Wire": {
+          "positives": 0,
+          "tp": 0,
+          "alerts": 0,
+          "unlisted": 0,
+          "unlisted_hits": 0
+        }
+      }
+    },
+    "history_1": {
+      "threshold": 0.5716207276867887,
+      "without_tail": {
+        "f1": 0.2638762511373976,
+        "precision": 0.4707792207792208,
+        "recall": 0.18331226295828065,
+        "alerts": 308,
+        "tp": 145,
+        "fp": 163,
+        "fn": 646,
+        "pr_auc": 0.19330983698467064
+      },
+      "including_tail": {
+        "f1": 0.37925925925925924,
+        "precision": 0.6023529411764705,
+        "recall": 0.27675675675675676,
+        "alerts": 425,
+        "tp": 256,
+        "fp": 169,
+        "fn": 669,
+        "pr_auc": 0.3050338099314338
+      },
+      "unlisted": 582,
+      "unlisted_hits": 3,
+      "attempts": 59,
+      "attempts_hit": 43,
+      "budget": {
+        "50": {
+          "reviewed": 150,
+          "tp": 101,
+          "precision": 0.6733333333333333,
+          "recall": 0.1276864728192162,
+          "unlisted_hits": 2,
+          "attempts": 38
+        },
+        "100": {
+          "reviewed": 300,
+          "tp": 141,
+          "precision": 0.47,
+          "recall": 0.17825537294563842,
+          "unlisted_hits": 6,
+          "attempts": 43
+        },
+        "250": {
+          "reviewed": 750,
+          "tp": 172,
+          "precision": 0.22933333333333333,
+          "recall": 0.21744627054361568,
+          "unlisted_hits": 15,
+          "attempts": 49
+        }
+      },
+      "positives_gained": 54,
+      "positives_lost": 11,
+      "by_method": {
+        "ACH": {
+          "positives": 586,
+          "tp": 145,
+          "alerts": 308,
+          "unlisted": 378,
+          "unlisted_hits": 3
+        },
+        "Bitcoin": {
+          "positives": 21,
+          "tp": 0,
+          "alerts": 0,
+          "unlisted": 20,
+          "unlisted_hits": 0
+        },
+        "Cash": {
+          "positives": 22,
+          "tp": 0,
+          "alerts": 0,
+          "unlisted": 22,
+          "unlisted_hits": 0
+        },
+        "Cheque": {
+          "positives": 107,
+          "tp": 0,
+          "alerts": 0,
+          "unlisted": 107,
+          "unlisted_hits": 0
+        },
+        "Credit Card": {
+          "positives": 55,
+          "tp": 0,
+          "alerts": 0,
+          "unlisted": 55,
+          "unlisted_hits": 0
+        },
+        "Wire": {
+          "positives": 0,
+          "tp": 0,
+          "alerts": 0,
+          "unlisted": 0,
+          "unlisted_hits": 0
+        }
+      }
+    },
+    "control_1": {
+      "threshold": 0.5023568459136117,
+      "without_tail": {
+        "f1": 0.1791304347826087,
+        "precision": 0.28690807799442897,
+        "recall": 0.1302149178255373,
+        "alerts": 359,
+        "tp": 103,
+        "fp": 256,
+        "fn": 688,
+        "pr_auc": 0.11190646526275554
+      },
+      "including_tail": {
+        "f1": 0.2824040550325851,
+        "precision": 0.4276315789473684,
+        "recall": 0.21081081081081082,
+        "alerts": 456,
+        "tp": 195,
+        "fp": 261,
+        "fn": 730,
+        "pr_auc": 0.2192869646868491
+      },
+      "unlisted": 582,
+      "unlisted_hits": 10,
+      "attempts": 59,
+      "attempts_hit": 35,
+      "budget": {
+        "50": {
+          "reviewed": 150,
+          "tp": 70,
+          "precision": 0.4666666666666667,
+          "recall": 0.08849557522123894,
+          "unlisted_hits": 1,
+          "attempts": 31
+        },
+        "100": {
+          "reviewed": 300,
+          "tp": 91,
+          "precision": 0.30333333333333334,
+          "recall": 0.11504424778761062,
+          "unlisted_hits": 5,
+          "attempts": 37
+        },
+        "250": {
+          "reviewed": 750,
+          "tp": 126,
+          "precision": 0.168,
+          "recall": 0.1592920353982301,
+          "unlisted_hits": 16,
+          "attempts": 42
+        }
+      },
+      "positives_gained": 10,
+      "positives_lost": 9,
+      "by_method": {
+        "ACH": {
+          "positives": 586,
+          "tp": 103,
+          "alerts": 359,
+          "unlisted": 378,
+          "unlisted_hits": 10
+        },
+        "Bitcoin": {
+          "positives": 21,
+          "tp": 0,
+          "alerts": 0,
+          "unlisted": 20,
+          "unlisted_hits": 0
+        },
+        "Cash": {
+          "positives": 22,
+          "tp": 0,
+          "alerts": 0,
+          "unlisted": 22,
+          "unlisted_hits": 0
+        },
+        "Cheque": {
+          "positives": 107,
+          "tp": 0,
+          "alerts": 0,
+          "unlisted": 107,
+          "unlisted_hits": 0
+        },
+        "Credit Card": {
+          "positives": 55,
+          "tp": 0,
+          "alerts": 0,
+          "unlisted": 55,
+          "unlisted_hits": 0
+        },
+        "Wire": {
+          "positives": 0,
+          "tp": 0,
+          "alerts": 0,
+          "unlisted": 0,
+          "unlisted_hits": 0
+        }
+      }
+    },
+    "history_2": {
+      "threshold": 0.5751766741012746,
+      "without_tail": {
+        "f1": 0.26517273576097106,
+        "precision": 0.5071428571428571,
+        "recall": 0.179519595448799,
+        "alerts": 280,
+        "tp": 142,
+        "fp": 138,
+        "fn": 649,
+        "pr_auc": 0.19577494386819408
+      },
+      "including_tail": {
+        "f1": 0.38426626323751895,
+        "precision": 0.6397984886649875,
+        "recall": 0.2745945945945946,
+        "alerts": 397,
+        "tp": 254,
+        "fp": 143,
+        "fn": 671,
+        "pr_auc": 0.30898992532435104
+      },
+      "unlisted": 582,
+      "unlisted_hits": 3,
+      "attempts": 59,
+      "attempts_hit": 42,
+      "budget": {
+        "50": {
+          "reviewed": 150,
+          "tp": 102,
+          "precision": 0.68,
+          "recall": 0.12895069532237674,
+          "unlisted_hits": 4,
+          "attempts": 39
+        },
+        "100": {
+          "reviewed": 300,
+          "tp": 145,
+          "precision": 0.48333333333333334,
+          "recall": 0.18331226295828065,
+          "unlisted_hits": 6,
+          "attempts": 44
+        },
+        "250": {
+          "reviewed": 750,
+          "tp": 177,
+          "precision": 0.236,
+          "recall": 0.22376738305941846,
+          "unlisted_hits": 17,
+          "attempts": 49
+        }
+      },
+      "positives_gained": 58,
+      "positives_lost": 18,
+      "by_method": {
+        "ACH": {
+          "positives": 586,
+          "tp": 142,
+          "alerts": 280,
+          "unlisted": 378,
+          "unlisted_hits": 3
+        },
+        "Bitcoin": {
+          "positives": 21,
+          "tp": 0,
+          "alerts": 0,
+          "unlisted": 20,
+          "unlisted_hits": 0
+        },
+        "Cash": {
+          "positives": 22,
+          "tp": 0,
+          "alerts": 0,
+          "unlisted": 22,
+          "unlisted_hits": 0
+        },
+        "Cheque": {
+          "positives": 107,
+          "tp": 0,
+          "alerts": 0,
+          "unlisted": 107,
+          "unlisted_hits": 0
+        },
+        "Credit Card": {
+          "positives": 55,
+          "tp": 0,
+          "alerts": 0,
+          "unlisted": 55,
+          "unlisted_hits": 0
+        },
+        "Wire": {
+          "positives": 0,
+          "tp": 0,
+          "alerts": 0,
+          "unlisted": 0,
+          "unlisted_hits": 0
+        }
+      }
+    },
+    "control_2": {
+      "threshold": 0.4939139516190598,
+      "without_tail": {
+        "f1": 0.17894736842105263,
+        "precision": 0.2922636103151863,
+        "recall": 0.12895069532237674,
+        "alerts": 349,
+        "tp": 102,
+        "fp": 247,
+        "fn": 689,
+        "pr_auc": 0.11347510621035428
+      },
+      "including_tail": {
+        "f1": 0.2869628550619082,
+        "precision": 0.43973214285714285,
+        "recall": 0.21297297297297296,
+        "alerts": 448,
+        "tp": 197,
+        "fp": 251,
+        "fn": 728,
+        "pr_auc": 0.2244135709541162
+      },
+      "unlisted": 582,
+      "unlisted_hits": 6,
+      "attempts": 59,
+      "attempts_hit": 39,
+      "budget": {
+        "50": {
+          "reviewed": 150,
+          "tp": 70,
+          "precision": 0.4666666666666667,
+          "recall": 0.08849557522123894,
+          "unlisted_hits": 2,
+          "attempts": 31
+        },
+        "100": {
+          "reviewed": 300,
+          "tp": 92,
+          "precision": 0.30666666666666664,
+          "recall": 0.11630847029077118,
+          "unlisted_hits": 5,
+          "attempts": 37
+        },
+        "250": {
+          "reviewed": 750,
+          "tp": 132,
+          "precision": 0.176,
+          "recall": 0.16687737041719342,
+          "unlisted_hits": 13,
+          "attempts": 45
+        }
+      },
+      "positives_gained": 10,
+      "positives_lost": 10,
+      "by_method": {
+        "ACH": {
+          "positives": 586,
+          "tp": 102,
+          "alerts": 349,
+          "unlisted": 378,
+          "unlisted_hits": 6
+        },
+        "Bitcoin": {
+          "positives": 21,
+          "tp": 0,
+          "alerts": 0,
+          "unlisted": 20,
+          "unlisted_hits": 0
+        },
+        "Cash": {
+          "positives": 22,
+          "tp": 0,
+          "alerts": 0,
+          "unlisted": 22,
+          "unlisted_hits": 0
+        },
+        "Cheque": {
+          "positives": 107,
+          "tp": 0,
+          "alerts": 0,
+          "unlisted": 107,
+          "unlisted_hits": 0
+        },
+        "Credit Card": {
+          "positives": 55,
+          "tp": 0,
+          "alerts": 0,
+          "unlisted": 55,
+          "unlisted_hits": 0
+        },
+        "Wire": {
+          "positives": 0,
+          "tp": 0,
+          "alerts": 0,
+          "unlisted": 0,
+          "unlisted_hits": 0
+        }
+      }
+    }
+  },
+  "summary": {
+    "control": {
+      "precision": {
+        "mean": 0.2680967239073125,
+        "std": 0.03046875228430578
+      },
+      "recall": {
+        "mean": 0.1264222503160556,
+        "std": 0.004499400864741385
+      },
+      "f1": {
+        "mean": 0.17157141392856312,
+        "std": 0.010560886792764821
+      },
+      "pr_auc": {
+        "mean": 0.11042646877728453,
+        "std": 0.0032656344438959277
+      },
+      "alerts": {
+        "mean": 376.6666666666667,
+        "std": 32.31442746239244
+      },
+      "tp": {
+        "mean": 100.0,
+        "std": 3.559026084010437
+      },
+      "fp": {
+        "mean": 276.6666666666667,
+        "std": 35.78019315518325
+      }
+    },
+    "history": {
+      "precision": {
+        "mean": 0.4825735785467329,
+        "std": 0.01737771492515005
+      },
+      "recall": {
+        "mean": 0.17994100294985252,
+        "std": 0.002597730300450473
+      },
+      "f1": {
+        "mean": 0.262055202550451,
+        "std": 0.0035319881768858612
+      },
+      "pr_auc": {
+        "mean": 0.19305892245345313,
+        "std": 0.0023268318471495204
+      },
+      "alerts": {
+        "mean": 295.3333333333333,
+        "std": 11.585431464655176
+      },
+      "tp": {
+        "mean": 142.33333333333334,
+        "std": 2.0548046676563256
+      },
+      "fp": {
+        "mean": 153.0,
+        "std": 10.801234497346433
+      }
+    }
+  }
+}

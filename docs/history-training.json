@@ -1,0 +1,155 @@
+{
+  "matrix": {
+    "features": [
+      "log_amount_paid",
+      "log_amount_received",
+      "amount_ratio",
+      "cross_currency",
+      "same_bank",
+      "self_transfer",
+      "hour",
+      "weekday",
+      "payment_format",
+      "payment_currency",
+      "receiving_currency",
+      "src_out_degree",
+      "src_fan_out",
+      "src_in_degree",
+      "src_fan_in",
+      "dst_in_degree",
+      "dst_fan_in",
+      "dst_out_degree",
+      "dst_fan_out",
+      "pair_count",
+      "cycles",
+      "shortest_cycle",
+      "src_cycles",
+      "dst_cycles",
+      "ring_repeats",
+      "ring_one_format",
+      "ring_amount_ratio",
+      "scatter_gather",
+      "src_gather_scatter",
+      "dst_gather_scatter",
+      "src_out_count_1h",
+      "src_out_count_24h",
+      "src_out_minutes",
+      "src_out_same_method",
+      "src_out_same_peer",
+      "src_out_log_amount_delta",
+      "dst_out_count_1h",
+      "dst_out_count_24h",
+      "dst_out_minutes",
+      "dst_out_same_method",
+      "dst_out_same_peer",
+      "dst_out_log_amount_delta",
+      "src_in_count_1h",
+      "src_in_count_24h",
+      "src_in_minutes",
+      "src_in_same_method",
+      "src_in_same_peer",
+      "src_in_log_amount_delta",
+      "dst_in_count_1h",
+      "dst_in_count_24h",
+      "dst_in_minutes",
+      "dst_in_same_method",
+      "dst_in_same_peer",
+      "dst_in_log_amount_delta"
+    ],
+    "split": {
+      "val_start": "2022-09-06 13:36:00",
+      "test_start": "2022-09-08 16:12:00",
+      "train": {
+        "rows": 3046861,
+        "share": 0.6,
+        "laundering": 2297,
+        "laundering_rate": 0.000754
+      },
+      "val": {
+        "rows": 1015602,
+        "share": 0.2,
+        "laundering": 1082,
+        "laundering_rate": 0.001065
+      },
+      "test": {
+        "rows": 1015882,
+        "share": 0.2,
+        "laundering": 1798,
+        "laundering_rate": 0.00177
+      },
+      "sparse_tail_start": "2022-09-11 00:00:00"
+    },
+    "transfer": false,
+    "raw_sha256": "b19d39f515523373f991b689c07e11e7b0b95c17a2c27a87d91584ae16c5b040",
+    "graph_sha256": "208d51e6173453ac82119b72a2eff0d65ea6a78b3fdb0240d606db1d6e996147"
+  },
+  "tree_sha256": "a213c32f7355695b81b3d12d378282017863e72511fd7c65652f35b7dd8bfbb2",
+  "card_sha256": "b25b10d41e959f2fb76aed74aa5972c2f04f7283001302a36d50df10b06d5957",
+  "rounds": 240,
+  "params": {
+    "objective": "binary",
+    "num_leaves": 31,
+    "learning_rate": 0.055,
+    "min_data_in_leaf": 60,
+    "lambda_l2": 5.0,
+    "feature_fraction": 0.8,
+    "bagging_fraction": 0.85,
+    "bagging_freq": 1,
+    "max_bin": 127,
+    "deterministic": true,
+    "force_col_wise": true,
+    "num_threads": 6,
+    "verbosity": -1
+  },
+  "negative_rate": 0.15,
+  "seeds": [
+    0,
+    1,
+    2
+  ],
+  "versions": {
+    "python": "3.12.16",
+    "lightgbm": "4.7.0",
+    "numpy": "2.5.5",
+    "polars": "2.2.0",
+    "sklearn": "1.10.0"
+  },
+  "runs": {
+    "history_0": {
+      "model_sha256": "c41f12d633d83e85aa7bc89694e4614f00cdc217593aea178186f81d91e8b49c",
+      "threshold": 0.6051108927585571,
+      "validation_f1": 0.6537558685446009,
+      "train_rows": 458253
+    },
+    "control_0": {
+      "model_sha256": "6663d10807798250e7175b4346ed6e7257af0d6da80064149444c8c1fc7c8ab0",
+      "threshold": 0.525637899229219,
+      "validation_f1": 0.525462962962963,
+      "train_rows": 458253
+    },
+    "history_1": {
+      "model_sha256": "49b865f2d4f111e2981225e2c83b8845f7bd823cb804f1fde5c4f5ed7029dbfa",
+      "threshold": 0.5716207276867887,
+      "validation_f1": 0.657631113730112,
+      "train_rows": 458959
+    },
+    "control_1": {
+      "model_sha256": "a8b147256ceffe50b67b78e4ba03d8c43ce0369822522d22316b238c71a2ff2c",
+      "threshold": 0.5023568459136117,
+      "validation_f1": 0.5306838106370544,
+      "train_rows": 458959
+    },
+    "history_2": {
+      "model_sha256": "1dd19581908dc8bdc78008b7a34c7f2b56bc434cbbe17b208bf3c84598686c0f",
+      "threshold": 0.5751766741012746,
+      "validation_f1": 0.6647465437788018,
+      "train_rows": 458753
+    },
+    "control_2": {
+      "model_sha256": "7e495204146d34745b7b380f2f6ae4e3ef44e5f5d56b6e5ceb67b01c2abd4e6d",
+      "threshold": 0.4939139516190598,
+      "validation_f1": 0.5080421519689406,
+      "train_rows": 458753
+    }
+  }
+}
