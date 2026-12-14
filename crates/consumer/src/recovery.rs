@@ -17,13 +17,14 @@ use crate::{Config, State};
 #[derive(Clone, Debug, Default)]
 pub struct Options {
     pub require_ordered: bool,
+    pub history_shadow: Option<PathBuf>,
     pub directory: Option<PathBuf>,
     pub source: Option<String>,
     pub model_dir: Option<PathBuf>,
     pub late_topic: Option<String>,
 }
 
-fn hash(bytes: &[u8]) -> String {
+pub(crate) fn hash(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
         .iter()
         .map(|b| format!("{b:02x}"))

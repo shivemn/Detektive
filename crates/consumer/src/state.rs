@@ -58,6 +58,7 @@ pub enum Outcome {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Scored {
+    pub comparison: Option<Box<crate::history::Comparison>>,
     /// Exact IEEE-754 inputs in model order for an alert, including missing values.
     pub input_bits: Option<Box<[u32]>>,
     /// Probability of laundering, as the model sees it.
@@ -128,6 +129,7 @@ impl Default for GraphSettings {
 
 #[derive(Debug)]
 pub struct State {
+    pub(crate) history: Option<crate::history::Shadow>,
     seen_tx: BitSet,
     last_key: Option<(i64, u32)>,
     seen_accounts: BitSet,
@@ -165,6 +167,7 @@ impl Default for State {
 impl State {
     pub fn new(settings: GraphSettings) -> Self {
         Self {
+            history: None,
             seen_tx: BitSet::default(),
             last_key: None,
             seen_accounts: BitSet::default(),
@@ -331,6 +334,10 @@ impl State {
                     None
                 };
                 Some(Scored {
+                    comparison: self
+                        .history
+                        .as_mut()
+                        .map(|h| Box::new(h.score(&row, model.inputs(&x)))),
                     input_bits: alert
                         .then(|| model.inputs(&x).iter().map(|x| x.to_bits()).collect()),
                     score,

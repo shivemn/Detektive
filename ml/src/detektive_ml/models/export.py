@@ -99,8 +99,8 @@ def round_thresholds_down(model, booster) -> int:
     """Make the ONNX splits decide exactly as LightGBM's do.
 
     LightGBM keeps split thresholds as doubles and compares the f32 feature,
-    widened to f64, with them. ONNX stores thresholds as f32, and onnxmltools
-    rounds each one to the nearest f32. When that rounds up, a feature value
+    widened to f64, with them. ONNX stores thresholds as f32, and some converters
+    round each one to the nearest f32. When that rounds up, a feature value
     equal to the rounded threshold goes left in ONNX but right in LightGBM. On
     HI-Small that changed the path of 29 payments, all with amounts like 351.00
     whose log lands exactly on a split. For an f32 feature x and a double
@@ -116,7 +116,10 @@ def round_thresholds_down(model, booster) -> int:
         if "leaf_value" in node:
             continue
         t = float(node["threshold"])
-        down = np.float32(t)
+        # LightGBM can use extreme finite sentinels for missingness.
+        # The directed conversion below maps them to the correct f32 boundary.
+        with np.errstate(over="ignore"):
+            down = np.float32(t)
         if float(down) > t:
             down = np.nextafter(down, np.float32(-np.inf))
         if down != values[k]:

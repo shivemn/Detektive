@@ -10,8 +10,10 @@ reached slightly fewer distinct listed laundering attempts. All three history ru
 still missed every non-ACH positive at their validation thresholds.
 
 The results below are offline measurements on synthetic transactions.
-The candidate weights are separate research files. The running consumer,
-its 30 inputs, its threshold and the analyst console have not changed.
+The candidate weights are separate research files. The default consumer still uses the
+same 30 inputs and threshold. The [shadow comparison](history-shadow.md)
+now tests the selected history model and a non-ACH specialist in Rust.
+It leaves the analyst console and published alerts unchanged.
 
 ## HI-Small
 

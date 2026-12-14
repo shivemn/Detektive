@@ -120,6 +120,10 @@ struct Args {
     #[arg(long, requires = "recovery_dir")]
     require_ordered: bool,
 
+    /// Compare history and non-ACH models on a dedicated research scores topic.
+    #[arg(long,requires_all=["shadow","require_ordered","scores_topic"])]
+    history_shadow: Option<std::path::PathBuf>,
+
     /// Publish unscored payments older than the graph window here.
     #[arg(long)]
     late_topic: Option<String>,
@@ -212,6 +216,7 @@ async fn main() -> Result<()> {
     let options = Options {
         directory: args.recovery_dir,
         require_ordered: args.require_ordered,
+        history_shadow: args.history_shadow,
         source: args.source_id,
         model_dir: (args.model != "none").then(|| args.model.into()),
         late_topic: args.late_topic,

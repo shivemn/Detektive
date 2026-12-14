@@ -652,3 +652,141 @@ async fn journal_resumes_at_next_offsets_and_keeps_seen_transactions() {
     );
     std::fs::remove_dir_all(path).unwrap();
 }
+
+#[tokio::test]
+async fn comparison_requires_isolated_ordered_shadow_mode() {
+    for (shadow, ordered, topic) in [
+        (false, true, "research"),
+        (true, false, "research"),
+        (true, true, "scores"),
+        (true, true, "alerts"),
+        (true, true, TOPIC),
+    ] {
+        let cfg = Config {
+            shadow,
+            scores_topic: Some(topic.into()),
+            alerts_topic: Some("alerts".into()),
+            ..config("unused", "blocked")
+        };
+        let options = detektive_consumer::recovery::Options {
+            history_shadow: Some("unused".into()),
+            require_ordered: ordered,
+            directory: Some("unused".into()),
+            ..Default::default()
+        };
+        let err = detektive_consumer::run_with_options(
+            cfg,
+            Arc::new(Metrics::new().unwrap()),
+            std::future::pending(),
+            options,
+        )
+        .await
+        .unwrap_err();
+        assert!(err.to_string().contains("history"), "{err}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires external research weights and Python predictions, see docs/history-shadow.md"]
+async fn history_shadow_matches_lightgbm_through_restart() {
+    use std::path::PathBuf;
+    let reference = PathBuf::from(std::env::var_os("DETEKTIVE_REFERENCE").unwrap());
+    let dir = PathBuf::from(std::env::var_os("DETEKTIVE_HISTORY").unwrap());
+    let expected = std::fs::read(std::env::var_os("DETEKTIVE_PREDICTIONS").unwrap()).unwrap();
+    let mut expected: HashMap<u32, serde_json::Value> = serde_json::from_slice(&expected).unwrap();
+    let sample =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../score/tests/fixtures/sample.csv");
+    let data = detektive_replay::load::load_csv(&sample).unwrap();
+    let n = data.transactions.len() as u64;
+    assert_eq!(expected.len() as u64, n);
+    let cluster = MockCluster::new(1).unwrap();
+    for topic in [TOPIC, "alerts", "comparison"] {
+        cluster.create_topic(topic, 1, 1).unwrap();
+    }
+    let brokers = cluster.bootstrap_servers();
+    publish(&brokers, &data.transactions);
+    let journal = std::env::temp_dir().join(format!(
+        "detektive-comparison-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    for batch in [n / 2, n - n / 2] {
+        let cfg = Config {
+            model: Some(detektive_score::Model::load(&reference).unwrap()),
+            shadow: true,
+            scores_topic: Some("comparison".into()),
+            alerts_topic: Some("alerts".into()),
+            stop_after: Some(batch),
+            ..config(&brokers, "compare")
+        };
+        let opts = detektive_consumer::recovery::Options {
+            source: Some("sample-v1".into()),
+            directory: Some(journal.clone()),
+            require_ordered: true,
+            model_dir: Some(reference.clone()),
+            history_shadow: Some(dir.clone()),
+            ..Default::default()
+        };
+        let summary = detektive_consumer::run_with_options(
+            cfg,
+            Arc::new(Metrics::new().unwrap()),
+            std::future::pending(),
+            opts,
+        )
+        .await
+        .unwrap();
+        assert_eq!(summary.scores_written, batch);
+    }
+    let reader: BaseConsumer = ClientConfig::new()
+        .set("bootstrap.servers", &brokers)
+        .set("group.id", "verify")
+        .set("auto.offset.reset", "earliest")
+        .create()
+        .unwrap();
+    assert_eq!(
+        reader
+            .fetch_watermarks("alerts", 0, Duration::from_secs(5))
+            .unwrap(),
+        (0, 0)
+    );
+    assert_eq!(
+        reader
+            .fetch_watermarks("comparison", 0, Duration::from_secs(5))
+            .unwrap(),
+        (0, n as i64)
+    );
+    reader.subscribe(&["comparison"]).unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    let mut worst = [0_f64; 2];
+    while !expected.is_empty() && std::time::Instant::now() < deadline {
+        if let Some(Ok(m)) = reader.poll(Duration::from_millis(100)) {
+            let row: serde_json::Value = serde_json::from_slice(m.payload().unwrap()).unwrap();
+            let tx = row["tx_id"].as_u64().unwrap() as u32;
+            let target = expected.remove(&tx).unwrap();
+            let comparison = &row["comparison"];
+            assert_eq!(comparison["bundle"].as_str().unwrap().len(), 64);
+            for (i, role) in ["history", "specialist"].iter().enumerate() {
+                let predicted = &comparison[*role];
+                let wanted = &target[*role];
+                assert_eq!(predicted.is_null(), wanted.is_null(), "routing tx {tx}");
+                if wanted.is_null() {
+                    continue;
+                }
+                let error = (predicted["score"].as_f64().unwrap()
+                    - wanted["score"].as_f64().unwrap())
+                .abs();
+                worst[i] = worst[i].max(error);
+                assert!(error <= 1e-5, "tx {tx} {role}: {predicted} vs {wanted}");
+                assert_eq!(
+                    predicted["over_threshold"], wanted["over_threshold"],
+                    "tx {tx} {role}"
+                );
+            }
+        }
+    }
+    assert!(expected.is_empty());
+    eprintln!("Verified {n} transactions, no alerts, maximum score errors {worst:?}");
+    std::fs::remove_dir_all(journal).unwrap();
+}

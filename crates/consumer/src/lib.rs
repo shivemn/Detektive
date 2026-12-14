@@ -23,6 +23,7 @@
 
 pub mod bitset;
 pub mod event;
+pub mod history;
 pub mod metrics;
 pub mod recovery;
 pub mod scores;
@@ -129,7 +130,53 @@ pub async fn run_with_options(
     shutdown: impl Future<Output = ()>,
     options: recovery::Options,
 ) -> Result<Summary> {
-    let policy = recovery::policy(&cfg, &options)?;
+    let mut policy = recovery::policy(&cfg, &options)?;
+    let history = if let Some(dir) = &options.history_shadow {
+        anyhow::ensure!(
+            cfg.shadow && options.require_ordered && options.directory.is_some(),
+            "history requires shadow mode and ordered recovery"
+        );
+        let expected = GraphSettings {
+            idle_partition: cfg.graph.idle_partition,
+            ..GraphSettings::default()
+        };
+        anyhow::ensure!(
+            cfg.graph == expected,
+            "history requires the training graph configuration"
+        );
+        let topic = cfg
+            .scores_topic
+            .as_deref()
+            .context("history requires a separate scores topic")?;
+        anyhow::ensure!(
+            !topic.trim().is_empty()
+                && !matches!(topic, "scores" | "alerts" | "none")
+                && topic != cfg.topic
+                && [
+                    cfg.alerts_topic.as_deref(),
+                    cfg.dead_letter_topic.as_deref(),
+                    options.late_topic.as_deref()
+                ]
+                .into_iter()
+                .flatten()
+                .all(|other| other != topic),
+            "choose a dedicated history scores topic"
+        );
+        let reference = options
+            .model_dir
+            .as_deref()
+            .context("missing reference directory")?;
+        let model = cfg
+            .model
+            .as_ref()
+            .context("history needs a reference model")?;
+        let shadow = history::Shadow::load(dir, reference, model)?;
+        policy["history_shadow_sha256"] = shadow.id().into();
+        info!(bundle = shadow.id(), "history comparison enabled");
+        Some(shadow)
+    } else {
+        None
+    };
     let durable = options.directory.is_some();
     if let Some(late) = &options.late_topic {
         anyhow::ensure!(
@@ -182,6 +229,7 @@ pub async fn run_with_options(
 
     info!(topic = %cfg.topic, group = %cfg.group, "consuming");
     let mut state = State::new(cfg.graph);
+    state.history = history;
     if let Some(model) = cfg.model.clone() {
         info!(
             trees = model.forest().trees(),
@@ -346,7 +394,7 @@ pub async fn run_with_options(
                             metrics.set_drift(&d.drift());
                         }
                         if let (Some(r), Some(s), Some(o)) = (recorder.as_mut(), &scored, &observation) {
-                            r.record(o.tx, s.score, network.as_ref().map(|n| n.score)).await?;
+                            r.record(o.tx, s.score, network.as_ref().map(|n| n.score),s.comparison.as_deref()).await?;
                         }
                         if let (Some(s), Some(o)) = (&scored, &observation) {
                             metrics.scored.inc();

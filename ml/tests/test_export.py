@@ -3,7 +3,7 @@ import numpy as np
 import polars as pl
 
 from detektive_ml.models.check_scores import check
-from detektive_ml.models.export import compare, onnx_scores, round_thresholds_down, to_onnx
+from detektive_ml.models.export import _ensemble, compare, match_nodes, onnx_scores, round_thresholds_down, to_onnx
 
 
 def booster_and_data(seed=0):
@@ -19,8 +19,17 @@ def booster_and_data(seed=0):
 def test_rounded_thresholds_decide_as_lightgbm_does():
     booster, X = booster_and_data()
     model = to_onnx(booster, X.shape[1])
-    changed = round_thresholds_down(model, booster)
-    assert changed > 0, "the grid should put some thresholds between two f32 values"
+    # Recent converters may already round down. Recreate the original
+    # nearest-f32 export to exercise the repair independently of version.
+    values = _ensemble(model)["nodes_values"].floats
+    rounded_up = 0
+    for k, node in match_nodes(model, booster):
+        if "split_feature" in node:
+            t = node["threshold"]
+            values[k] = float(np.float32(t))
+            rounded_up += int(values[k] > t)
+    assert rounded_up > 0
+    assert round_thresholds_down(model, booster) == rounded_up
     diff = np.abs(booster.predict(X) - onnx_scores(model, X))
     # onnxruntime adds in f32; a different path through a tree would be far bigger
     assert diff.max() < 1e-5

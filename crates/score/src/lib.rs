@@ -23,6 +23,7 @@ pub mod onnx;
 pub mod reasons;
 pub mod row;
 pub mod shap;
+pub mod signals;
 
 pub use forest::Forest;
 pub use model::{Card, Explanation, Model, Reason, WIDTH, feature_names};

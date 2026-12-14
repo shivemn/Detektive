@@ -3,3 +3,5 @@
 *.onnx binary
 *.safetensors binary
 crates/score/tests/fixtures/** -text
+# The isolated broker runner is executed by Bash, including from WSL.
+scripts/test-recovery-load.sh text eol=lf

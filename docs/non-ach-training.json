@@ -1,0 +1,326 @@
+{
+  "inputs": [
+    "log_amount_paid",
+    "log_amount_received",
+    "amount_ratio",
+    "cross_currency",
+    "same_bank",
+    "self_transfer",
+    "hour",
+    "weekday",
+    "payment_currency",
+    "receiving_currency",
+    "src_out_degree",
+    "src_fan_out",
+    "src_in_degree",
+    "src_fan_in",
+    "dst_in_degree",
+    "dst_fan_in",
+    "dst_out_degree",
+    "dst_fan_out",
+    "pair_count",
+    "cycles",
+    "shortest_cycle",
+    "src_cycles",
+    "dst_cycles",
+    "ring_repeats",
+    "ring_amount_ratio",
+    "scatter_gather",
+    "src_gather_scatter",
+    "dst_gather_scatter",
+    "src_out_count_1h",
+    "src_out_count_24h",
+    "src_out_minutes",
+    "src_out_same_peer",
+    "src_out_log_amount_delta",
+    "dst_out_count_1h",
+    "dst_out_count_24h",
+    "dst_out_minutes",
+    "dst_out_same_peer",
+    "dst_out_log_amount_delta",
+    "src_in_count_1h",
+    "src_in_count_24h",
+    "src_in_minutes",
+    "src_in_same_peer",
+    "src_in_log_amount_delta",
+    "dst_in_count_1h",
+    "dst_in_count_24h",
+    "dst_in_minutes",
+    "dst_in_same_peer",
+    "dst_in_log_amount_delta"
+  ],
+  "rounds": 140,
+  "params": {
+    "objective": "binary",
+    "num_leaves": 12,
+    "learning_rate": 0.045,
+    "min_data_in_leaf": 100,
+    "lambda_l2": 6.0,
+    "feature_fraction": 0.8,
+    "bagging_fraction": 0.9,
+    "bagging_freq": 1,
+    "max_bin": 63,
+    "deterministic": true,
+    "force_col_wise": true,
+    "num_threads": 2,
+    "verbosity": -1
+  },
+  "source": {
+    "features": [
+      "log_amount_paid",
+      "log_amount_received",
+      "amount_ratio",
+      "cross_currency",
+      "same_bank",
+      "self_transfer",
+      "hour",
+      "weekday",
+      "payment_format",
+      "payment_currency",
+      "receiving_currency",
+      "src_out_degree",
+      "src_fan_out",
+      "src_in_degree",
+      "src_fan_in",
+      "dst_in_degree",
+      "dst_fan_in",
+      "dst_out_degree",
+      "dst_fan_out",
+      "pair_count",
+      "cycles",
+      "shortest_cycle",
+      "src_cycles",
+      "dst_cycles",
+      "ring_repeats",
+      "ring_one_format",
+      "ring_amount_ratio",
+      "scatter_gather",
+      "src_gather_scatter",
+      "dst_gather_scatter",
+      "src_out_count_1h",
+      "src_out_count_24h",
+      "src_out_minutes",
+      "src_out_same_method",
+      "src_out_same_peer",
+      "src_out_log_amount_delta",
+      "dst_out_count_1h",
+      "dst_out_count_24h",
+      "dst_out_minutes",
+      "dst_out_same_method",
+      "dst_out_same_peer",
+      "dst_out_log_amount_delta",
+      "src_in_count_1h",
+      "src_in_count_24h",
+      "src_in_minutes",
+      "src_in_same_method",
+      "src_in_same_peer",
+      "src_in_log_amount_delta",
+      "dst_in_count_1h",
+      "dst_in_count_24h",
+      "dst_in_minutes",
+      "dst_in_same_method",
+      "dst_in_same_peer",
+      "dst_in_log_amount_delta"
+    ],
+    "split": {
+      "val_start": "2022-09-06 13:36:00",
+      "test_start": "2022-09-08 16:12:00",
+      "train": {
+        "rows": 3046861,
+        "share": 0.6,
+        "laundering": 2297,
+        "laundering_rate": 0.000754
+      },
+      "val": {
+        "rows": 1015602,
+        "share": 0.2,
+        "laundering": 1082,
+        "laundering_rate": 0.001065
+      },
+      "test": {
+        "rows": 1015882,
+        "share": 0.2,
+        "laundering": 1798,
+        "laundering_rate": 0.00177
+      },
+      "sparse_tail_start": "2022-09-11 00:00:00"
+    },
+    "transfer": false,
+    "raw_sha256": "b19d39f515523373f991b689c07e11e7b0b95c17a2c27a87d91584ae16c5b040",
+    "graph_sha256": "208d51e6173453ac82119b72a2eff0d65ea6a78b3fdb0240d606db1d6e996147"
+  },
+  "runs": {
+    "0": {
+      "threshold": 0.021301218963346004,
+      "validation": {
+        "f1": 0.013729977116704806,
+        "precision": 0.010752688172043012,
+        "recall": 0.0189873417721519,
+        "alerts": 279,
+        "tp": 3,
+        "fp": 276,
+        "fn": 155,
+        "pr_auc": 0.0017096528765602513,
+        "payments": 892708,
+        "positives": 158,
+        "by_format_code": {
+          "1": {
+            "positives": 15,
+            "hits": 3,
+            "reviews": 277
+          },
+          "2": {
+            "positives": 27,
+            "hits": 0,
+            "reviews": 0
+          },
+          "3": {
+            "positives": 59,
+            "hits": 0,
+            "reviews": 2
+          },
+          "4": {
+            "positives": 57,
+            "hits": 0,
+            "reviews": 0
+          },
+          "6": {
+            "positives": 0,
+            "hits": 0,
+            "reviews": 0
+          }
+        },
+        "budget": {
+          "5": {
+            "reviews": 15,
+            "hits": 0
+          },
+          "10": {
+            "reviews": 30,
+            "hits": 0
+          },
+          "25": {
+            "reviews": 75,
+            "hits": 0
+          }
+        }
+      },
+      "sha256": "a5e24c06ab696f8a197e8edcbed704a14b238f1b40f2e77fc3e802d5d3e72400"
+    },
+    "1": {
+      "threshold": 0.014449889896610613,
+      "validation": {
+        "f1": 0.011881188118811881,
+        "precision": 0.008645533141210375,
+        "recall": 0.0189873417721519,
+        "alerts": 347,
+        "tp": 3,
+        "fp": 344,
+        "fn": 155,
+        "pr_auc": 0.0018065263992892945,
+        "payments": 892708,
+        "positives": 158,
+        "by_format_code": {
+          "1": {
+            "positives": 15,
+            "hits": 3,
+            "reviews": 303
+          },
+          "2": {
+            "positives": 27,
+            "hits": 0,
+            "reviews": 5
+          },
+          "3": {
+            "positives": 59,
+            "hits": 0,
+            "reviews": 37
+          },
+          "4": {
+            "positives": 57,
+            "hits": 0,
+            "reviews": 2
+          },
+          "6": {
+            "positives": 0,
+            "hits": 0,
+            "reviews": 0
+          }
+        },
+        "budget": {
+          "5": {
+            "reviews": 15,
+            "hits": 0
+          },
+          "10": {
+            "reviews": 30,
+            "hits": 0
+          },
+          "25": {
+            "reviews": 75,
+            "hits": 1
+          }
+        }
+      },
+      "sha256": "8a11a11c170f6195cbe2a366ff7cd04eecb0b0cf2065a2baa324865ce69372fb"
+    },
+    "2": {
+      "threshold": 0.020261493424089918,
+      "validation": {
+        "f1": 0.013729977116704806,
+        "precision": 0.010752688172043012,
+        "recall": 0.0189873417721519,
+        "alerts": 279,
+        "tp": 3,
+        "fp": 276,
+        "fn": 155,
+        "pr_auc": 0.00205153102285936,
+        "payments": 892708,
+        "positives": 158,
+        "by_format_code": {
+          "1": {
+            "positives": 15,
+            "hits": 3,
+            "reviews": 276
+          },
+          "2": {
+            "positives": 27,
+            "hits": 0,
+            "reviews": 0
+          },
+          "3": {
+            "positives": 59,
+            "hits": 0,
+            "reviews": 3
+          },
+          "4": {
+            "positives": 57,
+            "hits": 0,
+            "reviews": 0
+          },
+          "6": {
+            "positives": 0,
+            "hits": 0,
+            "reviews": 0
+          }
+        },
+        "budget": {
+          "5": {
+            "reviews": 15,
+            "hits": 0
+          },
+          "10": {
+            "reviews": 30,
+            "hits": 1
+          },
+          "25": {
+            "reviews": 75,
+            "hits": 1
+          }
+        }
+      },
+      "sha256": "4494a2a905f3956bbe74172336b8378fce5b55705f846949972eb37917f135b4"
+    }
+  },
+  "selected": "0"
+}

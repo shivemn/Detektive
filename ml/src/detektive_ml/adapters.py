@@ -154,7 +154,7 @@ def mapped(src: Path, mapping: Path, out: Path) -> dict:
     """Any payment export, rewritten by a mapping file (see
     adapters/example-bank.toml). Refuses, rather than guesses, when a value
     has no mapping."""
-    m = tomllib.loads(mapping.read_text())
+    m = tomllib.loads(mapping.read_text(encoding="utf-8"))
     cols, defaults = m["columns"], m.get("defaults", {})
     for need in ("timestamp", "sender", "receiver", "amount"):
         if need not in cols:
@@ -253,7 +253,7 @@ def mapped(src: Path, mapping: Path, out: Path) -> dict:
         "method",
         pl.col("label").cast(pl.Utf8),
     )
-    with open(out, "w") as f:
+    with open(out, "w", encoding="utf-8", newline="") as f:
         f.write(HEADER + "\n")
         out_rows.write_csv(f, include_header=False)
     return {

@@ -28,6 +28,8 @@ const GROUP: usize = 2000;
 
 #[derive(Debug, Serialize, PartialEq)]
 pub struct ScoreRecord<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub comparison: Option<&'a crate::history::Comparison>,
     pub tx_id: u32,
     pub score: f64,
     pub network: Option<f64>,
@@ -57,8 +59,15 @@ impl Recorder {
     }
 
     /// Send one score; the broker confirms it later, in `release`.
-    pub async fn record(&mut self, tx_id: u32, score: f64, network: Option<f64>) -> Result<()> {
+    pub async fn record(
+        &mut self,
+        tx_id: u32,
+        score: f64,
+        network: Option<f64>,
+        comparison: Option<&crate::history::Comparison>,
+    ) -> Result<()> {
         let payload = serde_json::to_string(&ScoreRecord {
+            comparison,
             tx_id,
             score,
             network,
@@ -139,6 +148,7 @@ mod tests {
     #[test]
     fn records_are_small_json() {
         let r = ScoreRecord {
+            comparison: None,
             tx_id: 18,
             score: 0.0123,
             network: None,

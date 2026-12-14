@@ -1,0 +1,339 @@
+{
+  "locks": {
+    "hi": {
+      "source": "hi",
+      "matrix": "71bb5dddafc518266e361e2341c836351a8645f663c41fb512556805be623bd8",
+      "params": {
+        "objective": "binary",
+        "num_leaves": 23,
+        "learning_rate": 0.07,
+        "min_data_in_leaf": 80,
+        "lambda_l2": 5.0,
+        "max_bin": 63,
+        "deterministic": true,
+        "force_col_wise": true,
+        "num_threads": 4,
+        "seed": 42,
+        "verbosity": -1
+      },
+      "rounds": 120,
+      "negative_fraction": 0.2,
+      "versions": {
+        "lightgbm": "4.7.0",
+        "numpy": "2.5.5"
+      },
+      "models": {
+        "behaviour": {
+          "features": [
+            "src_sent_7d",
+            "dst_received_7d",
+            "src_peers_7d",
+            "dst_peers_7d",
+            "src_velocity",
+            "dst_velocity",
+            "pair_7d",
+            "new_counterparty",
+            "src_amount_delta",
+            "dst_amount_delta",
+            "src_amount_z",
+            "dst_amount_z",
+            "src_currency_support",
+            "dst_currency_support",
+            "self_transfer",
+            "cross_currency"
+          ],
+          "train_rows": 611350,
+          "threshold": 0.41204004848564046,
+          "validation_f1": 0.41080472706809223,
+          "sha256": "0e8405dfe46d612a857f4beed921ee65e42ebcc41cd6d45ace10749590a7b389"
+        },
+        "temporal": {
+          "features": [
+            "src_sent_7d",
+            "dst_received_7d",
+            "src_peers_7d",
+            "dst_peers_7d",
+            "src_velocity",
+            "dst_velocity",
+            "pair_7d",
+            "new_counterparty",
+            "src_amount_delta",
+            "dst_amount_delta",
+            "src_amount_z",
+            "dst_amount_z",
+            "src_currency_support",
+            "dst_currency_support",
+            "self_transfer",
+            "cross_currency",
+            "src_fan_in_1h",
+            "src_fan_out_1h",
+            "dst_fan_in_1h",
+            "dst_fan_out_1h",
+            "forward_minutes",
+            "forward_log_delta",
+            "return_1h",
+            "triangle_1h",
+            "gather_scatter_1h",
+            "search_truncated"
+          ],
+          "train_rows": 611350,
+          "threshold": 0.38056267875611416,
+          "validation_f1": 0.397170837867247,
+          "sha256": "a79d1a4b02c65ef518185dc30e9fc4c08fdd3449692161ac26c456da59bce3bf"
+        }
+      }
+    },
+    "saml": {
+      "source": "saml",
+      "matrix": "66e71f8be0e7580165963ac90325ad308f10f55f2684d33f2b2c476bfc8ebb2c",
+      "params": {
+        "objective": "binary",
+        "num_leaves": 23,
+        "learning_rate": 0.07,
+        "min_data_in_leaf": 80,
+        "lambda_l2": 5.0,
+        "max_bin": 63,
+        "deterministic": true,
+        "force_col_wise": true,
+        "num_threads": 4,
+        "seed": 42,
+        "verbosity": -1
+      },
+      "rounds": 120,
+      "negative_fraction": 0.2,
+      "versions": {
+        "lightgbm": "4.7.0",
+        "numpy": "2.5.5"
+      },
+      "models": {
+        "behaviour": {
+          "features": [
+            "src_sent_7d",
+            "dst_received_7d",
+            "src_peers_7d",
+            "dst_peers_7d",
+            "src_velocity",
+            "dst_velocity",
+            "pair_7d",
+            "new_counterparty",
+            "src_amount_delta",
+            "dst_amount_delta",
+            "src_amount_z",
+            "dst_amount_z",
+            "src_currency_support",
+            "dst_currency_support",
+            "self_transfer",
+            "cross_currency"
+          ],
+          "train_rows": 1145033,
+          "threshold": 0.4563494146656676,
+          "validation_f1": 0.48984771573604063,
+          "sha256": "ea21158067cabcebee2bed2615c60ff56174393057293cb67c57c982fe20a652"
+        },
+        "temporal": {
+          "features": [
+            "src_sent_7d",
+            "dst_received_7d",
+            "src_peers_7d",
+            "dst_peers_7d",
+            "src_velocity",
+            "dst_velocity",
+            "pair_7d",
+            "new_counterparty",
+            "src_amount_delta",
+            "dst_amount_delta",
+            "src_amount_z",
+            "dst_amount_z",
+            "src_currency_support",
+            "dst_currency_support",
+            "self_transfer",
+            "cross_currency",
+            "src_fan_in_1h",
+            "src_fan_out_1h",
+            "dst_fan_in_1h",
+            "dst_fan_out_1h",
+            "forward_minutes",
+            "forward_log_delta",
+            "return_1h",
+            "triangle_1h",
+            "gather_scatter_1h",
+            "search_truncated"
+          ],
+          "train_rows": 1145033,
+          "threshold": 0.4874595301305928,
+          "validation_f1": 0.48772712782913613,
+          "sha256": "1fe0aed45b2bc3ea9966ec803adb4e6e022786018d95355b4c6e9f3b88181010"
+        }
+      }
+    }
+  },
+  "trials": {
+    "hi-saml": {
+      "source": "hi",
+      "target": "saml",
+      "rows": 9504852,
+      "train_end": 5702897,
+      "validation_end": 7603862,
+      "test_rows": 1900990,
+      "excluded_tail": 0,
+      "positives": 2143,
+      "non_ach_positives": 1907,
+      "matrix": "66e71f8be0e7580165963ac90325ad308f10f55f2684d33f2b2c476bfc8ebb2c",
+      "peak_retained": 228744,
+      "models": {
+        "behaviour": {
+          "f1": 0.0026102845210127902,
+          "precision": 0.002962085308056872,
+          "recall": 0.0023331777881474567,
+          "alerts": 1688,
+          "tp": 5,
+          "fp": 1683,
+          "fn": 2138,
+          "pr_auc": 0.0023262754216096674,
+          "non_ach": {
+            "f1": 0.0025023459493274947,
+            "precision": 0.0031007751937984496,
+            "recall": 0.002097535395909806,
+            "alerts": 1290,
+            "tp": 4,
+            "fp": 1286,
+            "fn": 1903,
+            "pr_auc": 0.0024644839194930836
+          }
+        },
+        "temporal": {
+          "f1": 0.001558846453624318,
+          "precision": 0.0013382402141184342,
+          "recall": 0.0018665422305179655,
+          "alerts": 2989,
+          "tp": 4,
+          "fp": 2985,
+          "fn": 2139,
+          "pr_auc": 0.002045678499339669,
+          "non_ach": {
+            "f1": 0.0014228124258951864,
+            "precision": 0.0012987012987012987,
+            "recall": 0.0015731515469323545,
+            "alerts": 2310,
+            "tp": 3,
+            "fp": 2307,
+            "fn": 1904,
+            "pr_auc": 0.0021689145160275636
+          }
+        }
+      }
+    },
+    "saml-saml": {
+      "source": "saml",
+      "target": "saml",
+      "rows": 9504852,
+      "train_end": 5702897,
+      "validation_end": 7603862,
+      "test_rows": 1900990,
+      "excluded_tail": 0,
+      "positives": 2143,
+      "non_ach_positives": 1907,
+      "matrix": "66e71f8be0e7580165963ac90325ad308f10f55f2684d33f2b2c476bfc8ebb2c",
+      "peak_retained": 228744,
+      "models": {
+        "behaviour": {
+          "f1": 0.4902956106300388,
+          "precision": 0.6807628524046434,
+          "recall": 0.3831077928138124,
+          "alerts": 1206,
+          "tp": 821,
+          "fp": 385,
+          "fn": 1322,
+          "pr_auc": 0.42057979939312834,
+          "non_ach": {
+            "f1": 0.48876969493798195,
+            "precision": 0.6775092936802974,
+            "recall": 0.38227582590456216,
+            "alerts": 1076,
+            "tp": 729,
+            "fp": 347,
+            "fn": 1178,
+            "pr_auc": 0.4205557542958438
+          }
+        },
+        "temporal": {
+          "f1": 0.48215892053973014,
+          "precision": 0.674496644295302,
+          "recall": 0.37517498833411106,
+          "alerts": 1192,
+          "tp": 804,
+          "fp": 388,
+          "fn": 1339,
+          "pr_auc": 0.41589613581628637,
+          "non_ach": {
+            "f1": 0.4806462470548637,
+            "precision": 0.6710526315789473,
+            "recall": 0.37441006816990036,
+            "alerts": 1064,
+            "tp": 714,
+            "fp": 350,
+            "fn": 1193,
+            "pr_auc": 0.41638984837750953
+          }
+        }
+      }
+    }
+  },
+  "cases": {
+    "hi-saml-behaviour": {
+      "payments": 6600,
+      "hits": 16,
+      "cases": 6498,
+      "positive_cases": 16,
+      "largest_case": 3,
+      "payment_precision": 0.0024242424242424242,
+      "payment_recall": 0.007466168922071862,
+      "positive_case_fraction": 0.0024622960911049553,
+      "non_ach_hits": 13
+    },
+    "hi-saml-temporal": {
+      "payments": 6600,
+      "hits": 10,
+      "cases": 6530,
+      "positive_cases": 10,
+      "largest_case": 3,
+      "payment_precision": 0.0015151515151515152,
+      "payment_recall": 0.004666355576294913,
+      "positive_case_fraction": 0.0015313935681470138,
+      "non_ach_hits": 9
+    },
+    "saml-saml-behaviour": {
+      "payments": 6600,
+      "hits": 1055,
+      "cases": 6587,
+      "positive_cases": 1049,
+      "largest_case": 2,
+      "payment_precision": 0.15984848484848485,
+      "payment_recall": 0.4923005132991134,
+      "positive_case_fraction": 0.15925307423713375,
+      "non_ach_hits": 948
+    },
+    "saml-saml-temporal": {
+      "payments": 6600,
+      "hits": 1057,
+      "cases": 6585,
+      "positive_cases": 1049,
+      "largest_case": 2,
+      "payment_precision": 0.16015151515151516,
+      "payment_recall": 0.4932337844143724,
+      "positive_case_fraction": 0.15930144267274107,
+      "non_ach_hits": 950
+    }
+  },
+  "input_sha256": {
+    "SAML-D.csv": "5b71ce2ea7b47fe6f19da1aa151776b04ec74560a852c2c077df91d20b8b4ef9"
+  },
+  "scores_sha256": {
+    "hi-saml-behaviour": "97f2116a84b032b86601f2ba0fe021ae693d8cbf19c518e487abda2456a4b7e1",
+    "hi-saml-temporal": "5202e71c2eaf592db5882430be961855b4225a0e9444346894dfca3ee0a22546",
+    "saml-saml-behaviour": "d336af3718e2de4f075062ec571ee29f4ac5b71a3a698c4d10916f81eca0a8ac",
+    "saml-saml-temporal": "9de693452e33dbe64475fc6b37f731efd27ce71deca03ad829dffb992f7d06d5"
+  },
+  "payments_per_day": 100,
+  "max_link_seconds": 3600
+}
